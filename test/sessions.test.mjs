@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { focusSession, hookEvent, newSession, Sessions } from "../src/sessions.mjs";
+import { AGENT_STALE_MS, focusSession, hookEvent, newSession, Sessions } from "../src/sessions.mjs";
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };
@@ -17,7 +17,84 @@ test("Claude hooks preserve session identity and strip prompt and tool data", ()
   assert.equal(hookEvent(raw, owner, { ...env, TMUX: "active" }).terminal, null);
   assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_CODE_REMOTE: "true" }), null);
   assert.equal(hookEvent({ ...raw, agent_id: "subagent" }, owner, env), null);
+  assert.equal(hookEvent({ ...raw, hook_event_name: "SubagentStart" }, owner, env), null);
+  assert.equal(hookEvent({ ...raw, hook_event_name: "PostToolUse", agent_id: "../x" }, owner, env), null);
+  assert.equal(hookEvent({ ...raw, hook_event_name: "PostToolUse", agent_id: "a1" }, owner, env).agent, "a1");
   assert.equal(hookEvent(raw, owner, { ...env, CLAUDE_JOB_DIR: "/private/tmp/jobs/session-1" }), null);
+});
+
+const agentEvent = (name, agent, at, id = "session-1", processOwner = owner) => hookEvent(
+  { session_id: id, hook_event_name: name, agent_id: agent, tool_name: "AskUserQuestion" }, processOwner, env, at,
+);
+const state = (sessions) => sessions.slots()[0]?.state;
+
+test("a running subagent keeps the session working after the parent stops", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  assert.equal(sessions.receive(agentEvent("SubagentStart", "a1", 110)), false);
+  sessions.receive(event("Stop", "session-1", owner, 120));
+  assert.equal(state(sessions), "working");
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 130)), false);
+  assert.equal(sessions.receive(agentEvent("SubagentStop", "a1", 140)), true);
+  assert.equal(state(sessions), "complete");
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 135)), false);
+  assert.equal(state(sessions), "complete");
+});
+
+test("subagent events light the parent key and leave its slot and selection alone", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("SessionStart", "session-1", owner, 100));
+  sessions.receive(event("Stop", "session-1", owner, 110));
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 120)), true);
+  assert.equal(state(sessions), "working");
+  assert.equal(sessions.selectedId, null);
+  assert.equal(sessions.items.size, 1);
+  sessions.receive(agentEvent("SubagentStart", "a2", 125));
+  sessions.receive(agentEvent("SubagentStop", "a1", 130));
+  assert.equal(state(sessions), "working");
+  sessions.receive(agentEvent("SubagentStop", "a2", 140));
+  assert.equal(state(sessions), "complete");
+});
+
+test("a subagent permission prompt shows waiting until it is answered", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  sessions.receive(agentEvent("SubagentStart", "a1", 110));
+  sessions.receive(agentEvent("SubagentStart", "a2", 111));
+  sessions.receive(agentEvent("PermissionRequest", "a1", 120));
+  sessions.receive(event("PostToolUse", "session-1", owner, 125));
+  assert.equal(state(sessions), "waiting");
+  sessions.receive(agentEvent("PostToolUse", "a1", 130));
+  assert.equal(state(sessions), "working");
+  sessions.receive(agentEvent("PermissionRequest", "a2", 140));
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 150));
+  assert.equal(sessions.slots()[0].agents.has("a2"), false);
+  assert.equal(state(sessions), "working");
+});
+
+test("the parent own waiting and error states outrank working subagents", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  sessions.receive(agentEvent("SubagentStart", "a1", 110));
+  sessions.receive(event("PermissionRequest", "session-1", owner, 120));
+  assert.equal(state(sessions), "waiting");
+  sessions.receive(event("StopFailure", "session-1", owner, 130));
+  assert.equal(state(sessions), "error");
+});
+
+test("silent subagents expire, and a subagent cannot claim another session or a closed one", () => {
+  const sessions = new Sessions();
+  const live = { ...owner, pid: process.pid };
+  sessions.receive(event("UserPromptSubmit", "session-1", live, 100));
+  sessions.receive(agentEvent("SubagentStart", "a1", 110, "session-1", live));
+  sessions.receive(event("Stop", "session-1", live, 120));
+  assert.equal(sessions.prune(110 + AGENT_STALE_MS), false);
+  assert.equal(sessions.prune(111 + AGENT_STALE_MS), true);
+  assert.equal(state(sessions), "complete");
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a9", 200, "session-2", live)), false);
+  sessions.receive(event("SessionEnd", "session-1", { pid: live.pid }, 300));
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 400, "session-1", live)), false);
+  assert.equal(sessions.items.size, 0);
 });
 
 test("Agent Key slots remain stable across state changes and release on session end", () => {

@@ -16,7 +16,28 @@ const STATES = new Map([
   ["Stop", "complete"],
   ["StopFailure", "error"],
   ["SessionEnd", "closed"],
+  ["SubagentStart", "working"],
+  ["SubagentStop", "complete"],
 ]);
+// Subagent events carry the parent's session_id plus an agent_id. They light the parent's key but
+// never change its own lifecycle: a subagent that stops does not complete the session.
+const SUBAGENT_ONLY = new Set(["SubagentStart", "SubagentStop"]);
+const AGENT_EVENTS = new Map([
+  ["SubagentStart", "working"],
+  ["PostToolUse", "working"],
+  ["PostToolUseFailure", "working"],
+  ["ElicitationResult", "working"],
+  ["PermissionRequest", "waiting"],
+  ["PreToolUse", "waiting"],
+  ["Elicitation", "waiting"],
+  ["SubagentStop", null],
+  ["Stop", null],
+  ["StopFailure", null],
+]);
+// A subagent interrupted with Esc may never send SubagentStop. One that has been silent this long
+// no longer holds the key blue; a long tool call is the only normal reason for that much silence.
+export const AGENT_STALE_MS = 10 * 60 * 1000;
+const ID = /^[\w-]{1,128}$/;
 const TERMINALS = new Map([
   ["Apple_Terminal", "terminal"],
   ["iTerm.app", "iterm2"],
@@ -38,22 +59,39 @@ export async function readOwner(pid) {
 }
 
 export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
-  if (!owner || env.CLAUDE_CODE_REMOTE === "true" || raw?.agent_id) return null;
+  if (!owner || env.CLAUDE_CODE_REMOTE === "true") return null;
   // Background sessions have a TTY but no terminal tab. Claude Code removes CLAUDE_CODE_SESSION_KIND
   // from the hook environment, so the job directory identifies them instead.
   if (env.CLAUDE_JOB_DIR) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
-  if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id) || !STATES.has(event)) return null;
+  if (typeof id !== "string" || !ID.test(id) || !STATES.has(event)) return null;
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
+  const agent = raw.agent_id;
+  if (agent !== undefined && (typeof agent !== "string" || !ID.test(agent) || !AGENT_EVENTS.has(event))) return null;
+  if (agent === undefined && SUBAGENT_ONLY.has(event)) return null;
   const cwd = typeof raw.cwd === "string" && raw.cwd.startsWith("/") ? raw.cwd : null;
-  return {
+  const update = {
     id, event, at, owner, cwd,
     terminal: env.TMUX || env.STY ? null : TERMINALS.get(env.TERM_PROGRAM) ?? null,
   };
+  if (agent !== undefined) update.agent = agent;
+  return update;
 }
 
 function sameOwner(a, b) {
   return a?.pid === b.pid && a.tty === b.tty && a.started === b.started;
+}
+
+// The session's own state wins when it needs the user or has failed; otherwise any live subagent
+// keeps the key working, and one waiting on a permission prompt turns it waiting.
+function shown(session) {
+  if (session.own === "waiting" || session.own === "error") return session.own;
+  let working = false;
+  for (const { state } of session.agents.values()) {
+    if (state === "waiting") return "waiting";
+    working = true;
+  }
+  return working ? "working" : session.own;
 }
 
 export class Sessions {
@@ -63,9 +101,10 @@ export class Sessions {
 
   receive(update) {
     const state = STATES.get(update?.event);
-    if (!state || typeof update.id !== "string" || !/^[\w-]{1,128}$/.test(update.id)
+    if (!state || typeof update.id !== "string" || !ID.test(update.id)
       || !Number.isSafeInteger(update.owner?.pid) || update.owner.pid < 2 || !Number.isFinite(update.at)) return false;
     const current = this.items.get(update.id);
+    if (update.agent !== undefined) return this.receiveAgent(update, current);
     if (current && current.at > update.at) return false;
     if (state === "closed") {
       if (current?.owner.pid !== update.owner.pid || (update.owner.tty && !sameOwner(current.owner, update.owner))) return false;
@@ -86,9 +125,48 @@ export class Sessions {
       }
     }
     if (!current && this.items.size >= 64) return false;
-    this.items.set(update.id, { ...update, state });
+    const agents = current?.agents ?? new Map();
+    const stopped = current?.stopped ?? new Map();
+    // A permission prompt blocks typing, so a new prompt means no subagent is still waiting on one.
+    if (update.event === "UserPromptSubmit") {
+      for (const [agent, { state: agentState }] of agents) if (agentState === "waiting") agents.delete(agent);
+    }
+    const session = { ...update, own: state, agents, stopped };
+    session.state = shown(session);
+    this.items.set(update.id, session);
     if (update.event === "UserPromptSubmit") this.selectedId = update.id;
     return true;
+  }
+
+  receiveAgent(update, current) {
+    if (this.ended.has(update.id) || !TTY.test(update.owner.tty) || typeof update.owner.started !== "string") return false;
+    if (current && !sameOwner(current.owner, update.owner)) return false;
+    for (const session of this.items.values()) {
+      if (session.id !== update.id && sameOwner(session.owner, update.owner)) return false;
+    }
+    if (!current && this.items.size >= 64) return false;
+    // The helper can start after the session did; the subagent then makes its parent known.
+    let session = current;
+    if (!session) {
+      const { agent, ...parent } = update;
+      session = { ...parent, at: 0, own: "idle", agents: new Map(), stopped: new Map() };
+    }
+    const previous = session.agents.get(update.agent);
+    if (previous && previous.at > update.at) return false;
+    if ((session.stopped.get(update.agent) ?? -Infinity) >= update.at) return false;
+    const next = AGENT_EVENTS.get(update.event);
+    if (next) {
+      if (!previous && session.agents.size >= 64) return false;
+      session.agents.set(update.agent, { state: next, at: update.at });
+    } else {
+      session.agents.delete(update.agent);
+      session.stopped.set(update.agent, update.at);
+      if (session.stopped.size > 64) session.stopped.delete(session.stopped.keys().next().value);
+    }
+    const before = session.state;
+    session.state = shown(session);
+    if (!current) this.items.set(update.id, session);
+    return !current || before !== session.state;
   }
 
   remove(id) {
@@ -96,11 +174,16 @@ export class Sessions {
     return this.items.delete(id);
   }
 
-  prune() {
+  prune(now = Date.now()) {
     let changed = false;
-    for (const { id, owner } of this.items.values()) {
-      try { process.kill(owner.pid, 0); }
-      catch (error) { if (error.code === "ESRCH") changed = this.remove(id) || changed; }
+    for (const session of this.items.values()) {
+      try { process.kill(session.owner.pid, 0); }
+      catch (error) { if (error.code === "ESRCH") { changed = this.remove(session.id) || changed; continue; } }
+      for (const [agent, { state, at }] of session.agents) {
+        if (state === "working" && now - at > AGENT_STALE_MS) session.agents.delete(agent);
+      }
+      const state = shown(session);
+      if (state !== session.state) { session.state = state; changed = true; }
     }
     return changed;
   }

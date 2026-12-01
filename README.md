@@ -44,6 +44,8 @@ The first Agent Key switch in each terminal app may ask macOS for permission to 
 
 Before using the Microphone key, run `/voice` once inside Claude Code and complete its microphone check. Claude Code remembers the setting for future sessions. The default `/voice hold` mode records while the key is held; `/voice tap` starts recording on the first press and stops on the second.
 
+Subagents light their parent session's key. While any subagent runs, including background agents still working after the main turn ends, the key stays blue, and it turns amber when a subagent waits on a permission prompt. A subagent that sends nothing for 10 minutes, such as one interrupted with Esc, stops holding the key blue.
+
 Permission lights are observational. Use Claude Code's confirmation dialog for approvals.
 
 ## Supported terminals and limitations
@@ -88,7 +90,7 @@ Run `/worklouder:status` first. It shows the Input connection, the selected devi
 
 ## What the plugin runs, stores and sends
 
-- **Hooks.** Claude Code runs `scripts/worklouder` on session, prompt, tool and permission events. The hooks forward only session identity, lifecycle, process and terminal information, and the working directory to the local helper. They never send prompts, responses or tool input and output.
+- **Hooks.** Claude Code runs `scripts/worklouder` on session, prompt, tool, permission and subagent events. The hooks forward only session identity, lifecycle, process and terminal information, the subagent ID, and the working directory to the local helper. They never send prompts, responses or tool input and output.
 - **Local helper.** The plugin starts one helper process when a session or setup command needs it. It connects to Input at `ws://127.0.0.1:19147/input`, reconnects with saved Input authorization, shares one device connection across sessions, and exits after about 90 seconds with no active sessions or setup activity.
 - **Setup page.** The setup page is served only on loopback, uses an ephemeral bearer token removed from the address bar, rejects other browser origins, and requires a current device and profile confirmation before each layer write. On the first session it opens once in your browser.
 - **Terminal control.** Agent Keys, joystick switching and New Chat use AppleScript to select a tab by its TTY or open a new one in Terminal, iTerm2 or Ghostty. macOS asks before each app is controlled the first time.
