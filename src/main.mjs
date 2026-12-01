@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { callHelper, listen, localOrigin } from "./local.mjs";
-import { APPS, focusSession, hookEvent, newSession, readOwner, Sessions } from "./sessions.mjs";
+import { APPS, focusSession, helperCommand, hookEvent, newSession, readOwner, Sessions } from "./sessions.mjs";
 
 const AGENT = /^claude\.agent\.([1-6])$/;
 const SESSION = /^claude\.session\.(next|previous)$/;
@@ -51,7 +51,7 @@ async function hook() {
     const owner = await readOwner(pid) ?? (raw.hook_event_name === "SessionEnd" && pid > 1 ? { pid } : null);
     const event = hookEvent(raw, owner, process.env, at);
     if (event) {
-      await callHelper("event", event, { startup: 1100, timeout: 450, start: event.event !== "SessionEnd" });
+      await callHelper(helperCommand(event), event, { startup: 1100, timeout: 450, start: event.event !== "SessionEnd" });
       if (event.event === "SessionStart") await openSetup(true);
     }
   } catch { /* A device or helper failure must never interrupt Claude Code. */ }
@@ -227,7 +227,9 @@ async function serve() {
     lastActivity = Date.now();
     switch (command) {
       case "event":
-        if (sessions.receive(data)) refresh();
+      case "agent-event":
+        // Each command takes only its own kind, so a subagent update never reaches the parent path.
+        if (helperCommand(data) === command && sessions.receive(data)) refresh();
         return {};
       case "status": return status();
       case "device": await device.choose(data?.id); return status();

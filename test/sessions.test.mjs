@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENT_STALE_MS, focusSession, hookEvent, newSession, Sessions } from "../src/sessions.mjs";
+import { AGENT_STALE_MS, focusSession, helperCommand, hookEvent, newSession, Sessions } from "../src/sessions.mjs";
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };
@@ -68,8 +68,23 @@ test("a subagent permission prompt shows waiting until it is answered", () => {
   assert.equal(state(sessions), "working");
   sessions.receive(agentEvent("PermissionRequest", "a2", 140));
   sessions.receive(event("UserPromptSubmit", "session-1", owner, 150));
-  assert.equal(sessions.slots()[0].agents.has("a2"), false);
+  assert.deepEqual(sessions.slots()[0].agents.get("a2"), { state: "working", at: 150 });
   assert.equal(state(sessions), "working");
+});
+
+test("waiting subagents are never expired by silence; a new prompt demotes them and then they can expire", () => {
+  const sessions = new Sessions();
+  const live = { ...owner, pid: process.pid };
+  sessions.receive(event("UserPromptSubmit", "session-1", live, 100));
+  sessions.receive(agentEvent("PermissionRequest", "a1", 110, "session-1", live));
+  assert.equal(sessions.prune(110 + 100 * AGENT_STALE_MS), false);
+  assert.equal(state(sessions), "waiting");
+  sessions.receive(event("UserPromptSubmit", "session-1", live, 500));
+  sessions.receive(event("Stop", "session-1", live, 510));
+  assert.equal(state(sessions), "working");
+  assert.equal(sessions.prune(500 + AGENT_STALE_MS), false);
+  assert.equal(sessions.prune(501 + AGENT_STALE_MS), true);
+  assert.equal(state(sessions), "complete");
 });
 
 test("the parent own waiting and error states outrank working subagents", () => {
@@ -88,6 +103,7 @@ test("silent subagents expire, and a subagent cannot claim another session or a 
   sessions.receive(event("UserPromptSubmit", "session-1", live, 100));
   sessions.receive(agentEvent("SubagentStart", "a1", 110, "session-1", live));
   sessions.receive(event("Stop", "session-1", live, 120));
+  assert.equal(AGENT_STALE_MS, 15 * 60 * 1000);
   assert.equal(sessions.prune(110 + AGENT_STALE_MS), false);
   assert.equal(sessions.prune(111 + AGENT_STALE_MS), true);
   assert.equal(state(sessions), "complete");
@@ -95,6 +111,56 @@ test("silent subagents expire, and a subagent cannot claim another session or a 
   sessions.receive(event("SessionEnd", "session-1", { pid: live.pid }, 300));
   assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 400, "session-1", live)), false);
   assert.equal(sessions.items.size, 0);
+});
+
+test("a session first seen through a subagent event keeps no subagent directory", () => {
+  const sessions = new Sessions();
+  const raw = { session_id: "session-1", hook_event_name: "PostToolUse", agent_id: "a1", cwd: "/private/tmp/worktree" };
+  const update = hookEvent(raw, owner, env, 100);
+  assert.equal(update.cwd, "/private/tmp/worktree");
+  assert.equal(sessions.receive(update), true);
+  const session = sessions.items.get("session-1");
+  assert.equal(session.cwd, null);
+  assert.equal(session.own, "idle");
+  assert.equal(session.terminal, "terminal");
+  sessions.receive(event("Stop", "session-1", owner, 110));
+  assert.equal(sessions.items.get("session-1").cwd, "/private/tmp/project");
+});
+
+test("subagent updates use their own helper command so an old helper rejects them", () => {
+  assert.equal(helperCommand(event("UserPromptSubmit")), "event");
+  assert.equal(helperCommand(event("SessionEnd")), "event");
+  assert.equal(helperCommand(agentEvent("PostToolUse", "a1", 100)), "agent-event");
+  assert.equal(helperCommand(agentEvent("SubagentStop", "a1", 100)), "agent-event");
+});
+
+test("receive() validates subagent input itself", () => {
+  const sessions = new Sessions();
+  const update = (fields) => ({ id: "session-1", at: 100, owner, cwd: null, terminal: null, ...fields });
+  assert.equal(sessions.receive(update({ event: "SessionEnd", agent: "a1" })), false);
+  assert.equal(sessions.receive(update({ event: "SessionStart", agent: "a1" })), false);
+  assert.equal(sessions.receive(update({ event: "PostToolUse", agent: null })), false);
+  assert.equal(sessions.receive(update({ event: "PostToolUse", agent: "" })), false);
+  assert.equal(sessions.receive(update({ event: "PostToolUse", agent: "../x" })), false);
+  assert.equal(sessions.receive(update({ event: "PostToolUse", agent: 7 })), false);
+  assert.equal(sessions.receive(update({ event: "SubagentStop" })), false);
+  assert.equal(sessions.receive(update({ event: "SubagentStart" })), false);
+  assert.equal(sessions.items.size, 0);
+  assert.equal(sessions.receive(update({ event: "PostToolUse", agent: "a1" })), true);
+  assert.equal(sessions.receive(update({ event: "SubagentStop", at: 200 })), false);
+  assert.equal(state(sessions), "working");
+});
+
+test("an empty or null agent_id is the main thread", () => {
+  const raw = { session_id: "session-1", hook_event_name: "Stop", cwd: "/private/tmp/project" };
+  const parent = hookEvent(raw, owner, env, 100);
+  for (const agent_id of [null, ""]) {
+    const update = hookEvent({ ...raw, agent_id }, owner, env, 100);
+    assert.deepEqual(update, parent);
+    assert.deepEqual(Object.keys(update), ["id", "event", "at", "owner", "cwd", "terminal"]);
+  }
+  assert.equal(hookEvent({ ...raw, hook_event_name: "SubagentStop", agent_id: "" }, owner, env), null);
+  assert.equal(hookEvent({ ...raw, agent_id: 0 }, owner, env), null);
 });
 
 test("Agent Key slots remain stable across state changes and release on session end", () => {

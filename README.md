@@ -44,7 +44,7 @@ The first Agent Key switch in each terminal app may ask macOS for permission to 
 
 Before using the Microphone key, run `/voice` once inside Claude Code and complete its microphone check. Claude Code remembers the setting for future sessions. The default `/voice hold` mode records while the key is held; `/voice tap` starts recording on the first press and stops on the second.
 
-Subagents light their parent session's key. While any subagent runs, including background agents still working after the main turn ends, the key stays blue, and it turns amber when a subagent waits on a permission prompt. A subagent that sends nothing for 10 minutes, such as one interrupted with Esc, stops holding the key blue.
+Subagents light their parent session's key. While any subagent runs, including background agents still working after the main turn ends, the key stays blue, and it turns amber when a subagent waits on a permission prompt. A working subagent that sends nothing for 15 minutes, such as one interrupted with Esc, stops holding the key blue. A subagent waiting on a permission prompt is never expired by silence, because a prompt can sit unanswered for hours and the amber key is the only signal; it clears when the tool finishes, when you submit your next prompt in that session (the agent then counts as working and expires after 15 minutes if it was interrupted), or when the session ends.
 
 Permission lights are observational. Use Claude Code's confirmation dialog for approvals.
 

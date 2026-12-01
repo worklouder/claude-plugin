@@ -16,12 +16,10 @@ const STATES = new Map([
   ["Stop", "complete"],
   ["StopFailure", "error"],
   ["SessionEnd", "closed"],
-  ["SubagentStart", "working"],
-  ["SubagentStop", "complete"],
 ]);
 // Subagent events carry the parent's session_id plus an agent_id. They light the parent's key but
-// never change its own lifecycle: a subagent that stops does not complete the session.
-const SUBAGENT_ONLY = new Set(["SubagentStart", "SubagentStop"]);
+// never change its own lifecycle: a subagent that stops does not complete the session. They live in
+// their own map, so SubagentStart and SubagentStop can never be read as parent events.
 const AGENT_EVENTS = new Map([
   ["SubagentStart", "working"],
   ["PostToolUse", "working"],
@@ -34,9 +32,13 @@ const AGENT_EVENTS = new Map([
   ["Stop", null],
   ["StopFailure", null],
 ]);
-// A subagent interrupted with Esc may never send SubagentStop. One that has been silent this long
-// no longer holds the key blue; a long tool call is the only normal reason for that much silence.
-export const AGENT_STALE_MS = 10 * 60 * 1000;
+// A subagent interrupted with Esc may never send SubagentStop. An agent's timestamp only refreshes
+// when a tool finishes, and Bash's maximum timeout is 10 minutes, so the window must sit above that
+// plus model time. It stays short because an interrupted subagent holds the key blue for all of it.
+export const AGENT_STALE_MS = 15 * 60 * 1000;
+// Subagent updates carry `agent`. A helper left running from an older plugin version ignores that
+// field and would apply them to the parent session, so they use a command name it rejects.
+export const helperCommand = (update) => update?.agent === undefined ? "event" : "agent-event";
 const ID = /^[\w-]{1,128}$/;
 const TERMINALS = new Map([
   ["Apple_Terminal", "terminal"],
@@ -64,11 +66,11 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
   // from the hook environment, so the job directory identifies them instead.
   if (env.CLAUDE_JOB_DIR) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
-  if (typeof id !== "string" || !ID.test(id) || !STATES.has(event)) return null;
+  // A null or empty agent_id means the main thread, the same as none.
+  const agent = raw?.agent_id === null || raw?.agent_id === "" ? undefined : raw?.agent_id;
+  if (typeof id !== "string" || !ID.test(id) || !(agent === undefined ? STATES : AGENT_EVENTS).has(event)) return null;
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
-  const agent = raw.agent_id;
-  if (agent !== undefined && (typeof agent !== "string" || !ID.test(agent) || !AGENT_EVENTS.has(event))) return null;
-  if (agent === undefined && SUBAGENT_ONLY.has(event)) return null;
+  if (agent !== undefined && (typeof agent !== "string" || !ID.test(agent))) return null;
   const cwd = typeof raw.cwd === "string" && raw.cwd.startsWith("/") ? raw.cwd : null;
   const update = {
     id, event, at, owner, cwd,
@@ -100,11 +102,14 @@ export class Sessions {
   selectedId = null;
 
   receive(update) {
-    const state = STATES.get(update?.event);
-    if (!state || typeof update.id !== "string" || !ID.test(update.id)
+    const forAgent = update?.agent !== undefined;
+    if (!(forAgent ? typeof update.agent === "string" && ID.test(update.agent) && AGENT_EVENTS.has(update.event)
+      : STATES.has(update?.event))) return false;
+    if (typeof update.id !== "string" || !ID.test(update.id)
       || !Number.isSafeInteger(update.owner?.pid) || update.owner.pid < 2 || !Number.isFinite(update.at)) return false;
     const current = this.items.get(update.id);
-    if (update.agent !== undefined) return this.receiveAgent(update, current);
+    if (forAgent) return this.receiveAgent(update, current);
+    const state = STATES.get(update.event);
     if (current && current.at > update.at) return false;
     if (state === "closed") {
       if (current?.owner.pid !== update.owner.pid || (update.owner.tty && !sameOwner(current.owner, update.owner))) return false;
@@ -127,9 +132,12 @@ export class Sessions {
     if (!current && this.items.size >= 64) return false;
     const agents = current?.agents ?? new Map();
     const stopped = current?.stopped ?? new Map();
-    // A permission prompt blocks typing, so a new prompt means no subagent is still waiting on one.
+    // An approved permission stays "waiting" until the tool's PostToolUse, so the agent may be running
+    // a long approved tool. Demote it to working: if it was interrupted instead, it then expires.
     if (update.event === "UserPromptSubmit") {
-      for (const [agent, { state: agentState }] of agents) if (agentState === "waiting") agents.delete(agent);
+      for (const [agent, { state: agentState }] of agents) {
+        if (agentState === "waiting") agents.set(agent, { state: "working", at: update.at });
+      }
     }
     const session = { ...update, own: state, agents, stopped };
     session.state = shown(session);
@@ -149,7 +157,9 @@ export class Sessions {
     let session = current;
     if (!session) {
       const { agent, ...parent } = update;
-      session = { ...parent, at: 0, own: "idle", agents: new Map(), stopped: new Map() };
+      // A subagent may run in a worktree, so its cwd is not the parent's; that arrives with the
+      // parent's next own event, and so does the parent's real state.
+      session = { ...parent, cwd: null, at: 0, own: "idle", agents: new Map(), stopped: new Map() };
     }
     const previous = session.agents.get(update.agent);
     if (previous && previous.at > update.at) return false;
@@ -179,6 +189,9 @@ export class Sessions {
     for (const session of this.items.values()) {
       try { process.kill(session.owner.pid, 0); }
       catch (error) { if (error.code === "ESRCH") { changed = this.remove(session.id) || changed; continue; } }
+      // Waiting agents are deliberately never expired: a permission prompt can sit unanswered for hours
+      // and the amber key is the only signal, as for the parent's own waiting state. The next
+      // UserPromptSubmit demotes them to working, and SessionEnd removes the session.
       for (const [agent, { state, at }] of session.agents) {
         if (state === "working" && now - at > AGENT_STALE_MS) session.agents.delete(agent);
       }
