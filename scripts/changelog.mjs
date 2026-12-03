@@ -3,6 +3,8 @@
 //   node scripts/changelog.mjs notes 1.3.0   prints the 1.3.0 section, used for the GitHub release
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 export const CHANGELOG_URL = new URL("../CHANGELOG.md", import.meta.url);
 export const CHANGELOG_HEADER = "# Changelog\n\nAll notable changes to this plugin. Versions follow [Semantic Versioning](https://semver.org/).\n";
@@ -109,9 +111,19 @@ async function printNotes(version) {
   console.log(body);
 }
 
+// True when this file was started with `node scripts/changelog.mjs`, not imported. Both paths
+// are resolved so spaces, percent-encoding and symlinks (macOS /tmp) don't hide a direct run.
+function isRunDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
 const [command, version] = process.argv.slice(2);
-const runAsScript = import.meta.url === `file://${process.argv[1]}`;
-if (runAsScript) {
+if (isRunDirectly()) {
   if (command === "notes" && version) {
     await printNotes(version);
   } else {

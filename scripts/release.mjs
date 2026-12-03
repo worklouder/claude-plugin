@@ -5,8 +5,9 @@
 //
 // The tag is not created here. Merge the release commit to main and the release workflow tags
 // vX.Y.Z and publishes the GitHub release with this version's changelog section.
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { CHANGELOG_URL, buildSection, git, insertSection, latestTag } from "./changelog.mjs";
 
 const VERSION_FILES = {
@@ -47,33 +48,48 @@ function nextVersion(current, bump) {
 }
 
 const readJson = async (url) => JSON.parse(await readFile(url, "utf8"));
-const writeJson = (url, value) => writeFile(url, `${JSON.stringify(value, null, 2)}\n`);
+const toJsonText = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
-async function setVersion(version) {
+// The new text of every version file, keyed by path. Nothing is written here, so a missing
+// marketplace entry stops the release before any file changes.
+async function versionFileContents(version) {
   const pkg = await readJson(VERSION_FILES.package);
   pkg.version = version;
-  await writeJson(VERSION_FILES.package, pkg);
 
   const lock = await readJson(VERSION_FILES.lock);
   lock.version = version;
   lock.packages[""].version = version;
-  await writeJson(VERSION_FILES.lock, lock);
 
   const plugin = await readJson(VERSION_FILES.plugin);
   plugin.version = version;
-  await writeJson(VERSION_FILES.plugin, plugin);
 
   const marketplace = await readJson(VERSION_FILES.marketplace);
   const entry = marketplace.plugins.find(({ name }) => name === plugin.name);
+  if (!entry) fail(`marketplace.json has no plugin named "${plugin.name}".`);
   entry.version = version;
-  await writeJson(VERSION_FILES.marketplace, marketplace);
+
+  return new Map([
+    [fileURLToPath(VERSION_FILES.package), toJsonText(pkg)],
+    [fileURLToPath(VERSION_FILES.lock), toJsonText(lock)],
+    [fileURLToPath(VERSION_FILES.plugin), toJsonText(plugin)],
+    [fileURLToPath(VERSION_FILES.marketplace), toJsonText(marketplace)],
+  ]);
 }
 
-async function readChangelog() {
+// File text before the release, or null when the file does not exist yet.
+async function readIfPresent(path) {
   try {
-    return await readFile(CHANGELOG_URL, "utf8");
+    return await readFile(path, "utf8");
   } catch {
-    return "";
+    return null;
+  }
+}
+
+// Puts every file back the way it was before the release started.
+async function restore(originals) {
+  for (const [path, text] of originals) {
+    if (text === null) await rm(path, { force: true });
+    else await writeFile(path, text);
   }
 }
 
@@ -108,12 +124,25 @@ if (dryRun) {
 
 if (git("status", "--porcelain") !== "") fail("Commit or stash your changes before releasing.");
 
-await setVersion(version);
-await writeFile(CHANGELOG_URL, insertSection(await readChangelog(), section));
-run("npm", ["test"]);
-run("npm", ["run", "validate"]);
-run("git", ["add", "CHANGELOG.md", ...Object.values(VERSION_FILES).map((url) => url.pathname)]);
-run("git", ["commit", "--quiet", "-m", `chore(release): ${tag}`]);
+const changelogPath = fileURLToPath(CHANGELOG_URL);
+const changes = await versionFileContents(version);
+const changelog = await readIfPresent(changelogPath);
+changes.set(changelogPath, insertSection(changelog ?? "", section));
+
+const originals = new Map();
+for (const path of changes.keys()) originals.set(path, await readIfPresent(path));
+
+try {
+  for (const [path, text] of changes) await writeFile(path, text);
+  run("npm", ["test"]);
+  run("npm", ["run", "validate"]);
+  run("git", ["add", "--", ...changes.keys()]);
+  run("git", ["commit", "--quiet", "-m", `chore(release): ${tag}`]);
+} catch (error) {
+  run("git", ["reset", "--quiet", "--", ...changes.keys()]);
+  await restore(originals);
+  fail(`Release stopped and the files were restored: ${error.message}`);
+}
 
 console.log(`
 Committed chore(release): ${tag}. Review CHANGELOG.md, then push this branch and merge it to main.
