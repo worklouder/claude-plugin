@@ -13,6 +13,7 @@ const desktopLayer = await readJson("../resources/claude-desktop-layer.json");
 
 assert.equal(pkg.version, plugin.version);
 assert.equal(lock.version, pkg.version);
+assert.equal(lock.packages[""].version, pkg.version);
 assert.equal(market.plugins.find(({ name }) => name === plugin.name)?.version, plugin.version);
 assert.deepEqual(Object.keys(pkg.dependencies), ["@worklouder/input-kit"]);
 // Marketplace installs run without npm, so the committed InputKit must match the lockfile and need nothing else.
