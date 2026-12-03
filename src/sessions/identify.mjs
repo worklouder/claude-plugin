@@ -3,9 +3,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { EVENT_STATES } from "./events.mjs";
+import { readLinuxOwner } from "./linux-processes.mjs";
+import { detectLinuxTerminal } from "./linux-terminals.mjs";
+import { detectTmux } from "./tmux.mjs";
 
 const run = promisify(execFile);
-export const TTY = /^ttys[0-9]+$/;
+// macOS names pseudo-terminals ttys007, Linux names them pts/7.
+export const TTY = /^(?:ttys[0-9]+|pts\/[0-9]+)$/;
 export const SESSION_ID = /^[\w-]{1,128}$/;
 // Claude Desktop names each Code session local_<uuid> and passes it to hooks as CLAUDE_CODE_HOST_SESSION_ID.
 const DESKTOP_ID = /^local_[A-Za-z0-9-]{1,64}$/;
@@ -15,6 +19,10 @@ const TERMINALS = new Map([
   ["ghostty", "ghostty"],
 ]);
 export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
+// Linux: the session's terminal window can be raised, but not a tab inside it (sessions/windows.mjs).
+export const WINDOW = "window";
+// A pane in tmux (tmux.mjs).
+export const TMUX = "tmux";
 
 // Parses `ps -o tty=,lstart=`. Claude Desktop runs each session's process without a TTY, so tty is null then.
 export function parseOwner(pid, stdout) {
@@ -26,8 +34,10 @@ export function parseOwner(pid, stdout) {
 }
 
 // The process that owns a session: its pid, TTY and start time. The start time tells a reused pid apart.
-export async function readOwner(pid) {
+// Linux reads /proc instead of running ps.
+export async function readOwner(pid, platform = process.platform) {
   if (!Number.isSafeInteger(pid) || pid < 2) return null;
+  if (platform === "linux") return readLinuxOwner(pid);
   try {
     const { stdout } = await run("/bin/ps", ["-p", String(pid), "-o", "tty=,lstart="], {
       env: { ...process.env, LC_ALL: "C" },
@@ -62,10 +72,22 @@ export function isDesktopId(value) {
   return typeof value === "string" && DESKTOP_ID.test(value);
 }
 
-// Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only.
-function terminalApp(env) {
-  if (env.TMUX || env.STY) return null;
-  return TERMINALS.get(env.TERM_PROGRAM) ?? null;
+// Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only,
+// except in tmux on Linux, where the session's pane is selected (tmux.mjs).
+// On Linux, kitty, WezTerm, Konsole and Ghostty select the session's tab (linux-terminals.mjs) and keep
+// where it is in target; in other terminals the window is raised when the desktop allows it (host.windows).
+function terminalApp(env, host) {
+  if (env.STY) return { app: null };
+  const tmux = detectTmux(env, host.platform);
+  if (tmux) return { app: TMUX, target: tmux };
+  if (env.TMUX) return { app: null };
+  if (host.platform === "linux") {
+    const terminal = detectLinuxTerminal(env);
+    if (terminal) return terminal;
+    if (host.windows) return { app: WINDOW };
+    return { app: null };
+  }
+  return { app: TERMINALS.get(env.TERM_PROGRAM) ?? null };
 }
 
 // Events the plugin ignores: cloud sessions, subagents, and background jobs.
@@ -78,9 +100,11 @@ function isIgnored(raw, env) {
 }
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
-//   { id, event, at, owner, cwd, app, desktopId? }
+//   { id, event, at, owner, cwd, app, desktopId?, target? }
 // app is "terminal", "iterm2", "ghostty", "desktop", or null for a session that shows lights only.
-export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
+// On Linux it can also be "kitty", "wezterm", "konsole", "ghostty-gtk" or "tmux", with target, or "window".
+// host.windows says whether the session's desktop can raise windows (Linux only).
+export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
   if (typeof id !== "string" || !SESSION_ID.test(id)) return null;
@@ -96,5 +120,7 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now()) {
   }
   // A process without a TTY outside Claude Desktop, such as claude -p in a script, has no tab to show.
   if (!owner.tty && event !== "SessionEnd") return null;
-  return { id, event, at, owner, cwd, app: terminalApp(env) };
+  const { app, target } = terminalApp(env, host);
+  if (target) return { id, event, at, owner, cwd, app, target };
+  return { id, event, at, owner, cwd, app };
 }
