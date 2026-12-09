@@ -100,6 +100,7 @@ src/
     events.mjs              which hook events are tracked and the state each one sets
     identify.mjs            which session a hook event belongs to, and where it runs
     sessions.mjs            the session list: the rules for slots and state, no system calls
+    apps.mjs                each app a session can run in, and what keys, status and setup do for it
     open-session.mjs        bring a session forward or open a new one, in any app
     terminals.mjs           AppleScript for Terminal, iTerm2 and Ghostty
     desktop.mjs             claude:// links and Claude Desktop's session files
@@ -136,8 +137,8 @@ resources/
 1. Input sends `keyTriggered` with the key's identifier, such as `claude.agent.3`.
 2. `device.mjs` passes it on if it came from the selected device.
 3. `helper/keys.mjs` counts it once and queues it.
-4. `sessions/open-session.mjs` brings the session forward: AppleScript for a terminal tab, a
-   `claude://code/continue` link for Claude Desktop.
+4. `sessions/open-session.mjs` looks up the session's app in `sessions/apps.mjs` and brings the
+   session forward: AppleScript for a terminal tab, a `claude://code/continue` link for Claude Desktop.
 
 ## Where state lives
 
