@@ -14,7 +14,6 @@ const TERMINALS = new Map([
   ["iTerm.app", "iterm2"],
   ["ghostty", "ghostty"],
 ]);
-export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
 
 // Parses `ps -o tty=,lstart=`. Claude Desktop runs each session's process without a TTY, so tty is null then.
 export function parseOwner(pid, stdout) {
