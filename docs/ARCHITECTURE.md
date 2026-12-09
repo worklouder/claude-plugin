@@ -101,6 +101,7 @@ src/
     events.mjs              which hook events are tracked and the state each one sets
     identify.mjs            which session a hook event belongs to, and where it runs
     sessions.mjs            the session list: the rules for slots and state, no system calls
+    apps.mjs                each app a session can run in, and what keys, status and setup do for it
     open-session.mjs        bring a session forward or open a new one, in any app
     terminals.mjs           AppleScript for Terminal, iTerm2 and Ghostty
     windows.mjs             Linux: raise a session's terminal window on GNOME, KDE, Hyprland, Sway or X11
@@ -128,7 +129,7 @@ resources/
 2. `hook/hook.mjs` reads the event and runs `ps` on that process for its TTY and start time (on Linux it
    reads `/proc/<pid>/stat` instead, and checks whether the desktop can raise windows).
 3. `sessions/identify.mjs` decides whether the event is tracked, and where the session runs: a
-   terminal app (from `TERM_PROGRAM`; on Linux, `window` when the desktop can raise windows) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
+   terminal app (from `TERM_PROGRAM`; on Linux, `linuxWindowOnly` when the desktop can raise windows) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
    `CLAUDE_CODE_HOST_SESSION_ID`).
 4. `callHelper("event")` sends it to the helper, starting the helper first if needed.
 5. The helper's `Sessions.receive()` updates the session, and the lights redraw.
@@ -140,8 +141,9 @@ resources/
 1. Input sends `keyTriggered` with the key's identifier, such as `claude.agent.3`.
 2. `device.mjs` passes it on if it came from the selected device.
 3. `helper/keys.mjs` counts it once and queues it.
-4. `sessions/open-session.mjs` brings the session forward: AppleScript for a terminal tab, a
-   `claude://code/continue` link for Claude Desktop, or on Linux the desktop's tool for the terminal window.
+4. `sessions/open-session.mjs` looks up the session's app in `sessions/apps.mjs` and brings the
+   session forward: AppleScript for a terminal tab, a `claude://code/continue` link for Claude Desktop,
+   or on Linux the desktop's tool for the terminal window.
 
 ## Where state lives
 

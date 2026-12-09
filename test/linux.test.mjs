@@ -64,7 +64,7 @@ test("on Linux the session's process is read from /proc", onLinux, async () => {
 });
 
 test("on Linux a terminal session raises its window where the desktop allows it, or shows lights only", () => {
-  assert.equal(hookEvent(raw, owner, {}, 100, linux).app, "window");
+  assert.equal(hookEvent(raw, owner, {}, 100, linux).app, "linuxWindowOnly");
   assert.equal(hookEvent(raw, owner, {}, 100, { platform: "linux", windows: false }).app, null);
   // macOS terminal names mean nothing on Linux.
   assert.equal(hookEvent(raw, owner, { TERM_PROGRAM: "ghostty" }, 100, { platform: "linux", windows: false }).app, null);
@@ -76,11 +76,11 @@ test("on Linux a terminal session raises its window where the desktop allows it,
 
   const sessions = new Sessions();
   assert.equal(sessions.receive(hookEvent(raw, owner, {}, 100, linux)), true);
-  assert.equal(sessions.status()[0].app, "window");
+  assert.equal(sessions.status()[0].app, "linuxWindowOnly");
 });
 
 test("a window-only key refuses a closed session and New Chat explains it can't open a tab", async () => {
-  const session = { owner, app: "window", cwd: "/home/me/project" };
+  const session = { owner, app: "linuxWindowOnly", cwd: "/home/me/project" };
   const calls = [];
   const execute = async (command, args) => {
     calls.push([command, ...args]);
@@ -98,7 +98,7 @@ test("status and key reports name window-only sessions", async () => {
   try {
     printStatus({
       input: "connected", port: 40001, portSource: "default", devices: [], selectedDevice: null,
-      slots: [{ name: "project · session-", state: "idle", tty: "pts/7", app: "window" }, { name: "b · s", state: "idle", tty: "pts/8", app: null }],
+      slots: [{ name: "project · session-", state: "idle", tty: "pts/7", app: "linuxWindowOnly" }, { name: "b · s", state: "idle", tty: "pts/8", app: null }],
       layers: { cli: true, desktop: false }, node: { version: "v22.23.4", path: "/node" },
     });
   } finally {
@@ -108,7 +108,7 @@ test("status and key reports name window-only sessions", async () => {
   assert.ok(lines.includes("  2  b · s  idle  pts/8 (lights only)"));
 
   const reports = [];
-  const slots = [{ id: "s1", app: "window", owner }, null, null, null, null, null];
+  const slots = [{ id: "s1", app: "linuxWindowOnly", owner }, null, null, null, null, null];
   const keys = createKeys({
     sessions: { slots: () => slots, items: new Map([["s1", slots[0]]]), selectedId: null },
     refresh: () => {}, report: (message) => reports.push(message), onActivity: () => {}, isStopped: () => false,

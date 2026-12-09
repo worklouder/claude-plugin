@@ -16,9 +16,6 @@ const TERMINALS = new Map([
   ["iTerm.app", "iterm2"],
   ["ghostty", "ghostty"],
 ]);
-export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
-// Linux: the session's terminal window can be raised, but not a tab inside it (sessions/windows.mjs).
-export const WINDOW = "window";
 
 // Parses `ps -o tty=,lstart=`. Claude Desktop runs each session's process without a TTY, so tty is null then.
 export function parseOwner(pid, stdout) {
@@ -69,11 +66,12 @@ export function isDesktopId(value) {
 }
 
 // Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only.
-// On Linux a session's terminal window is raised when the desktop allows it (host.windows).
+// On Linux a session's terminal window is raised when the desktop allows it (host.windows): the
+// "linuxWindowOnly" app in apps.mjs.
 function terminalApp(env, host) {
   if (env.TMUX || env.STY) return null;
   if (host.platform === "linux") {
-    if (host.windows) return WINDOW;
+    if (host.windows) return "linuxWindowOnly";
     return null;
   }
   return TERMINALS.get(env.TERM_PROGRAM) ?? null;
@@ -90,7 +88,7 @@ function isIgnored(raw, env) {
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId? }
-// app is "terminal", "iterm2", "ghostty", "desktop", "window" (Linux), or null for a session that
+// app is "terminal", "iterm2", "ghostty", "desktop", "linuxWindowOnly" (Linux), or null for a session that
 // shows lights only. host.windows says whether the session's desktop can raise windows (Linux only).
 export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;

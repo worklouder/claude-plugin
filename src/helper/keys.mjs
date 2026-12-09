@@ -1,7 +1,7 @@
 // What happens when a Claude key on the device is pressed: an Agent Key brings its session forward,
 // the joystick moves to the next or previous session, and New Chat opens a session next to the
 // selected one. Other keys in the layer are plain keystrokes that Input sends itself.
-import { APPS, WINDOW } from "../sessions/identify.mjs";
+import { appOf } from "../sessions/apps.mjs";
 import { focusSession, newSession } from "../sessions/open-session.mjs";
 
 const AGENT_KEY = /^claude\.agent\.([1-6])$/;
@@ -13,12 +13,6 @@ const CLICK_AFTER_RELEASE = 80;
 
 function isClaudeKey(identifier) {
   return AGENT_KEY.test(identifier) || SESSION_KEY.test(identifier) || identifier === NEW_CHAT_KEY;
-}
-
-function describeSelection(session) {
-  if (session.app === "desktop") return "Selected a session in Claude Desktop.";
-  if (session.app === WINDOW) return `Raised the terminal window for ${session.owner.tty}.`;
-  return `Selected ${session.owner.tty} in ${APPS[session.app]}.`;
 }
 
 // sessions: the Sessions list.  refresh(): redraws the lights.  report(message): the last action, for status.
@@ -76,7 +70,8 @@ export function createKeys({
     await focus(session);
     sessions.selectedId = session.id;
     refresh();
-    return describeSelection(session);
+    // focus has already refused a session without an app.
+    return appOf(session).describeSelection(session);
   }
 
   // Keys run one at a time, in the order they were pressed.

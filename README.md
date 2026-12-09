@@ -174,6 +174,16 @@ To move to a newer Node.js, change `node_version` in `scripts/node-runtime` and 
 
 InputKit has no runtime dependencies, and its installed copy in `node_modules/@worklouder/input-kit` is committed so the plugin works without `npm install`. After changing its version, run `npm install` and commit the updated folder; `npm run validate` checks that it matches the lockfile. `ws` is a development dependency for the tests only.
 
+### Release
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/); the changelog is built from them.
+
+1. On a branch from an up-to-date `main`, run `npm run release -- <patch|minor|major|X.Y.Z>`. Add `--dry-run` first to preview the version and changelog without changing anything.
+2. The script sets the version in `package.json`, `package-lock.json`, `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, adds a section to [CHANGELOG.md](CHANGELOG.md) from the `feat`, `fix` and `perf` commits and breaking changes since the last `v*` tag, runs `npm test` and `npm run validate`, and commits `chore(release): vX.Y.Z`. Edit the changelog wording if needed and amend the commit.
+3. Open a pull request and merge it. The [release workflow](.github/workflows/release.yml) then tags the merge `vX.Y.Z` and publishes a GitHub release with that version's changelog section. Versions that are already tagged are skipped.
+
+Claude Code compares the `version` in `plugin.json` to decide whether installed copies need an update, so every change users should receive needs a release.
+
 ## Feedback and issues
 
 Report problems and share ideas at [feedback.worklouder.cc](https://feedback.worklouder.cc/).
