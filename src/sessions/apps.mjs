@@ -45,7 +45,7 @@ const desktopApp = {
 // Linux: the session's terminal window comes forward, but not a tab inside it (windows.mjs). Any
 // terminal on a desktop that can raise windows is this app.
 const linuxWindowOnlyApp = {
-  name: "its terminal window",
+  name: "Terminal window",
   layer: "cli",
   firstEvent: "SessionStart",
   focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),

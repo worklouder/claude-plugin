@@ -8,7 +8,7 @@ import { printStatus } from "../src/cli/print-status.mjs";
 import { createKeys } from "../src/helper/keys.mjs";
 import { hookEvent, readOwner } from "../src/sessions/identify.mjs";
 import { parseStat, ptsName, readLinuxOwner, windowOwners } from "../src/sessions/linux-processes.mjs";
-import { focusSession, newSession } from "../src/sessions/open-session.mjs";
+import { focusSession, lightsOnlyMessage, newSession } from "../src/sessions/open-session.mjs";
 import { Sessions } from "../src/sessions/sessions.mjs";
 import { dataDirectory } from "../src/shared/locations.mjs";
 
@@ -118,6 +118,14 @@ test("status and key reports name window-only sessions", async () => {
   keys.handle({ identifier: "claude.agent.1", action: "release" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(reports, ["Raised the terminal window for pts/7."]);
+});
+
+test("a lights-only session's key explains why without naming macOS apps on Linux", () => {
+  for (const action of ["focus", "open"]) {
+    assert.doesNotMatch(lightsOnlyMessage(action, "linux"), /iTerm2|Ghostty|Claude Desktop/);
+    assert.match(lightsOnlyMessage(action, "darwin"), /iTerm2, Ghostty/);
+  }
+  assert.match(lightsOnlyMessage("focus", "linux"), /tmux or screen/);
 });
 
 test("setup opens with xdg-open on Linux and refuses other systems", async () => {
