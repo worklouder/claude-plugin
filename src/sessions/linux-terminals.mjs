@@ -1,7 +1,11 @@
 // Linux: selecting a session's exact tab or split, and opening New Chat next to it, in terminals that
 // can be controlled from outside: kitty, WezTerm, Konsole and Ghostty. Each terminal tells the
 // session's shell where it is through environment variables, which the hook reads when the session
-// sends an event. Raising the terminal's window is a separate step, in windows.mjs.
+// sends an event. Raising the terminal's window is a separate step, in windows.mjs. Each terminal is
+// an app in apps.mjs, under the same key as here.
+import { sameOwner } from "./identify.mjs";
+import { raiseSessionWindow } from "./windows.mjs";
+
 const OPTIONS = { timeout: 3000 };
 const START = "claude";
 
@@ -12,7 +16,6 @@ function gvariantString(value) {
 
 const DRIVERS = {
   kitty: {
-    name: "kitty",
     detect(env) {
       if (!/^[0-9]+$/.test(env.KITTY_WINDOW_ID ?? "")) return null;
       return { window: env.KITTY_WINDOW_ID, socket: env.KITTY_LISTEN_ON || null };
@@ -34,7 +37,6 @@ const DRIVERS = {
     },
   },
   wezterm: {
-    name: "WezTerm",
     detect(env) {
       if (!/^[0-9]+$/.test(env.WEZTERM_PANE ?? "")) return null;
       return { pane: env.WEZTERM_PANE, socket: env.WEZTERM_UNIX_SOCKET || null };
@@ -56,7 +58,6 @@ const DRIVERS = {
     },
   },
   konsole: {
-    name: "Konsole",
     detect(env) {
       const session = /^\/Sessions\/([0-9]+)$/.exec(env.KONSOLE_DBUS_SESSION ?? "");
       if (!session) return null;
@@ -86,7 +87,6 @@ const DRIVERS = {
   // GApplication actions take that ID: present-surface selects the tab, focuses the split and presents
   // the window. On macOS Ghostty is reached through AppleScript instead (terminals.mjs).
   "ghostty-gtk": {
-    name: "Ghostty",
     detect(env) {
       if (!/^0x(?!0+$)[0-9a-f]{16}$/i.test(env.GHOSTTY_SURFACE_ID ?? "")) return null;
       return { surface: BigInt(env.GHOSTTY_SURFACE_ID).toString() };
@@ -119,31 +119,34 @@ export function detectLinuxTerminal(env) {
   return null;
 }
 
-export function isLinuxTerminal(app) {
-  return Object.hasOwn(DRIVERS, app ?? "");
-}
-
-export function linuxTerminalName(app) {
-  return DRIVERS[app].name;
-}
-
-function commandFailure(error, app) {
-  if (error.code === "ENOENT") return new Error(`The ${DRIVERS[app].name} command was not found.`);
+function commandFailure(error, name) {
+  if (error.code === "ENOENT") return new Error(`The ${name} command was not found.`);
   return error;
 }
 
-export async function focusLinuxTerminal(session, execute) {
+async function isStillRunning(session, ownerLookup) {
+  return sameOwner(await ownerLookup(session.owner.pid), session.owner);
+}
+
+// Selects the session's tab, then raises the terminal's window, which selecting a tab doesn't always
+// do. Raising is best effort: the tab is already selected.
+export async function focusLinuxTerminal(session, { name, ownerLookup, execute }) {
+  if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
   try {
     await DRIVERS[session.app].focus(session.target, execute);
   } catch (error) {
-    throw commandFailure(error, session.app);
+    throw commandFailure(error, name);
   }
+  await raiseSessionWindow(session, ownerLookup, execute).catch(() => {});
 }
 
-export async function openLinuxTerminal(session, execute) {
+export async function openLinuxTerminal(session, { name, ownerLookup, execute }) {
+  if (!session.cwd || !await isStillRunning(session, ownerLookup)) {
+    throw new Error("Select an active Claude Code session first.");
+  }
   try {
     await DRIVERS[session.app].open(session.target, session.cwd, execute);
   } catch (error) {
-    throw commandFailure(error, session.app);
+    throw commandFailure(error, name);
   }
 }

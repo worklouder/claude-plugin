@@ -7,12 +7,14 @@
 //   setup-url  a setup page URL                               from /worklouder:setup and onboard
 //   stop       shut the helper down                           from scripts/worklouder port
 // ("ping" is answered by helper-connection.mjs itself.)
+import { appOf } from "../sessions/apps.mjs";
 
-// First-run setup opens on a session's first event. Claude Desktop starts spare sessions when it
-// launches, so a desktop session's first event is its first prompt, not SessionStart.
-function isFirstEvent(event) {
-  if (event?.app === "desktop") return event.event === "UserPromptSubmit";
-  return event?.event === "SessionStart";
+// First-run setup opens on a session's first event, and offers the layer for the session's app.
+// A session that shows lights only runs in a terminal, so it gets the CLI layer.
+const LIGHTS_ONLY = { layer: "cli", firstEvent: "SessionStart" };
+
+function setupFor(event) {
+  return appOf(event) ?? LIGHTS_ONLY;
 }
 
 export function createCommands({
@@ -24,12 +26,10 @@ export function createCommands({
     switch (command) {
       case "event": {
         if (sessions.receive(data)) lights.refresh();
-        if (!isFirstEvent(data)) return { setupUrl: null };
-        // Setup offers the layer for wherever the session runs: the Claude Code CLI or Claude Desktop.
-        let kind = "cli";
-        if (data.app === "desktop") kind = "desktop";
+        const { layer, firstEvent } = setupFor(data);
+        if (data?.event !== firstEvent) return { setupUrl: null };
         // null once first-run setup has been shown for that layer type.
-        const { url } = setupServer.createUrl({ automatic: true, kind });
+        const { url } = setupServer.createUrl({ automatic: true, kind: layer });
         return { setupUrl: url };
       }
       case "status":

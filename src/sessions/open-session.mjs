@@ -1,51 +1,39 @@
 // What the Agent Keys, the joystick and New Chat do: bring a session forward or open a new one,
-// in whichever app the session runs.
+// in whichever app the session runs (apps.mjs).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { focusDesktopSession, newDesktopSession } from "./desktop.mjs";
-import { readOwner, sameOwner, WINDOW } from "./identify.mjs";
-import { focusLinuxTerminal, isLinuxTerminal, openLinuxTerminal } from "./linux-terminals.mjs";
-import { focusTerminalSession, isTerminalApp, newTerminalSession } from "./terminals.mjs";
-import { raiseSessionWindow } from "./windows.mjs";
+import { appOf } from "./apps.mjs";
+import { readOwner } from "./identify.mjs";
 
 const run = promisify(execFile);
 
-async function isStillRunning(session, ownerLookup) {
-  return sameOwner(await ownerLookup(session.owner.pid), session.owner);
-}
+// Why a key can't use a session that shows lights only. The reasons differ by platform: macOS
+// supports three terminal apps, Linux any terminal on a desktop that can raise windows.
+const LIGHTS_ONLY = {
+  darwin: {
+    focus: "This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.",
+    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.",
+  },
+  linux: {
+    focus: "This session shows lights only: it runs in tmux or screen, or its desktop can't raise windows.",
+    open: "New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.",
+  },
+};
 
-// Linux terminals: select the session's tab, then raise the terminal's window, which selecting a tab
-// doesn't always do. Raising is best effort: the tab is already selected.
-async function focusLinuxSession(session, ownerLookup, execute) {
-  if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
-  await focusLinuxTerminal(session, execute);
-  await raiseSessionWindow(session, ownerLookup, execute).catch(() => {});
+export function lightsOnlyMessage(action, platform = process.platform) {
+  const messages = LIGHTS_ONLY[platform] ?? LIGHTS_ONLY.darwin;
+  return messages[action];
 }
 
 // ownerLookup and execute are replaced in tests.
 export async function focusSession(session, ownerLookup = readOwner, execute = run) {
-  if (session?.app === "desktop") return focusDesktopSession(session, execute);
-  if (session?.app === WINDOW) return raiseSessionWindow(session, ownerLookup, execute);
-  if (isLinuxTerminal(session?.app)) return focusLinuxSession(session, ownerLookup, execute);
-  if (!isTerminalApp(session?.app)) {
-    throw new Error("This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.");
-  }
-  return focusTerminalSession(session, ownerLookup, execute);
+  const app = appOf(session);
+  if (!app) throw new Error(lightsOnlyMessage("focus"));
+  return app.focus(session, { ownerLookup, execute });
 }
 
 export async function newSession(session, ownerLookup = readOwner, execute = run) {
-  if (session?.app === "desktop") return newDesktopSession(session, execute);
-  if (session?.app === WINDOW) {
-    throw new Error("New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.");
-  }
-  if (isLinuxTerminal(session?.app)) {
-    if (!session.cwd || !await isStillRunning(session, ownerLookup)) {
-      throw new Error("Select an active Claude Code session first.");
-    }
-    return openLinuxTerminal(session, execute);
-  }
-  if (!isTerminalApp(session?.app)) {
-    throw new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.");
-  }
-  return newTerminalSession(session, ownerLookup, execute);
+  const app = appOf(session);
+  if (!app) throw new Error(lightsOnlyMessage("open"));
+  return app.open(session, { ownerLookup, execute });
 }

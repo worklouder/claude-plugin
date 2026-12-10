@@ -50,7 +50,7 @@ test("Linux sessions record their terminal and where in it they run", () => {
 
   assert.deepEqual(session(kitty), { id: "session-1", event: "SessionStart", at: 100, owner, cwd: "/project", app: "kitty", target: { window: "42", socket: "unix:/tmp/kitty-1" } });
   assert.equal(session({ PTYXIS_VERSION: "50.1" }).app, null);
-  assert.equal(hookEvent(raw, owner, { PTYXIS_VERSION: "50.1" }, 100, { platform: "linux", windows: true }).app, "window");
+  assert.equal(hookEvent(raw, owner, { PTYXIS_VERSION: "50.1" }, 100, { platform: "linux", windows: true }).app, "linuxWindowOnly");
   // Inside tmux or screen the terminal's variables describe where tmux started, so they're ignored.
   assert.equal(session({ ...kitty, TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1" }).app, null);
   assert.equal(session({ ...kitty, STY: "1.screen" }).app, null);
