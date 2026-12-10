@@ -7,19 +7,33 @@ import { readOwner } from "./identify.mjs";
 
 const run = promisify(execFile);
 
+// Why a key can't use a session that shows lights only. The reasons differ by platform: macOS
+// supports three terminal apps, Linux any terminal on a desktop that can raise windows.
+const LIGHTS_ONLY = {
+  darwin: {
+    focus: "This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.",
+    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.",
+  },
+  linux: {
+    focus: "This session shows lights only: it runs in tmux or screen, or its desktop can't raise windows.",
+    open: "New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.",
+  },
+};
+
+export function lightsOnlyMessage(action, platform = process.platform) {
+  const messages = LIGHTS_ONLY[platform] ?? LIGHTS_ONLY.darwin;
+  return messages[action];
+}
+
 // ownerLookup and execute are replaced in tests.
 export async function focusSession(session, ownerLookup = readOwner, execute = run) {
   const app = appOf(session);
-  if (!app) {
-    throw new Error("This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.");
-  }
+  if (!app) throw new Error(lightsOnlyMessage("focus"));
   return app.focus(session, { ownerLookup, execute });
 }
 
 export async function newSession(session, ownerLookup = readOwner, execute = run) {
   const app = appOf(session);
-  if (!app) {
-    throw new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.");
-  }
+  if (!app) throw new Error(lightsOnlyMessage("open"));
   return app.open(session, { ownerLookup, execute });
 }

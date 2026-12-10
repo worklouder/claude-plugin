@@ -12,6 +12,7 @@
 //   describePlace(slot)          where /worklouder:status says the session runs
 import { focusDesktopSession, newDesktopSession } from "./desktop.mjs";
 import { focusTerminalSession, newTerminalSession } from "./terminals.mjs";
+import { raiseSessionWindow } from "./windows.mjs";
 
 // Terminal, iTerm2 and Ghostty work the same way: AppleScript finds the tab by its TTY.
 function terminalApp(name) {
@@ -41,11 +42,26 @@ const desktopApp = {
   },
 };
 
+// Linux: the session's terminal window comes forward, but not a tab inside it (windows.mjs). Any
+// terminal on a desktop that can raise windows is this app.
+const linuxWindowOnlyApp = {
+  name: "Terminal window",
+  layer: "cli",
+  firstEvent: "SessionStart",
+  focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),
+  open: async () => {
+    throw new Error("New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.");
+  },
+  describeSelection: (session) => `Raised the terminal window for ${session.owner.tty}.`,
+  describePlace: (slot) => `${slot.tty} (window only)`,
+};
+
 export const APPS = Object.freeze({
   terminal: terminalApp("Terminal"),
   iterm2: terminalApp("iTerm2"),
   ghostty: terminalApp("Ghostty"),
   desktop: desktopApp,
+  linuxWindowOnly: linuxWindowOnlyApp,
 });
 
 // The app a session runs in, or null for a session that shows lights only. Session data comes from

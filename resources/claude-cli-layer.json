@@ -1,7 +1,7 @@
 {
   "id": 1,
   "name": "Claude-CLI",
-  "description": "Agent Keys and terminal controls for Claude Code CLI on macOS.",
+  "description": "Agent Keys and terminal controls for Claude Code CLI on macOS and Linux.",
   "os": [
     0
   ],
