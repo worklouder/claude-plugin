@@ -133,8 +133,15 @@ test("New Chat opens a tab next to the selected session and starts claude in it"
     ["dbus-send", "--session", "--print-reply", "--dest=org.kde.konsole-123", "/Windows/1", "org.kde.konsole.Window.newSession", "string:", "string:/project"],
     ["dbus-send", "--session", "--print-reply", "--dest=org.kde.konsole-123", "/Sessions/8", "org.kde.konsole.Session.runCommand", "string:claude"],
   ]);
-  const refused = recorder({ "org.kde.konsole.Window.newSession": "   int32 8\n", "org.kde.konsole.Session.runCommand": new Error("denied") });
+  // Konsole 25.12 and later refuse runCommand while its security setting is off; other failures keep their own error.
+  const accessDenied = Object.assign(new Error("Command failed: dbus-send"), {
+    stderr: "Error org.freedesktop.DBus.Error.AccessDenied: Security sensitive DBus API is disabled in the settings",
+  });
+  const refused = recorder({ "org.kde.konsole.Window.newSession": "   int32 8\n", "org.kde.konsole.Session.runCommand": accessDenied });
   await assert.rejects(openOnLinux(session(konsole), lookup, refused.execute), /Enable the security sensitive parts of the DBus API/);
+  const timedOut = Object.assign(new Error("Command failed: dbus-send"), { killed: true, signal: "SIGTERM" });
+  const slow = recorder({ "org.kde.konsole.Window.newSession": "   int32 8\n", "org.kde.konsole.Session.runCommand": timedOut });
+  await assert.rejects(openOnLinux(session(konsole), lookup, slow.execute), (error) => error === timedOut);
 });
 
 test("New Chat in Ghostty opens a tab beside the session's surface", async () => {
@@ -201,4 +208,29 @@ test("WezTerm on macOS runs the app's own wezterm and then brings WezTerm forwar
     [weztermApp, "cli", "spawn", "--pane-id", "5", "--cwd", "/project", socket],
     [weztermApp, "cli", "send-text", "--pane-id", "6", "--no-paste", "claude\r", socket],
   ]);
+});
+
+test("when the tab can't be selected the window still comes forward, and the key says why", async () => {
+  // kitty without listen_on on macOS: kitty is activated, and the error names the settings to add.
+  const { calls, execute } = recorder();
+  const macSession = { ...session({ KITTY_WINDOW_ID: "42" }), owner: { ...owner, tty: "ttys007" } };
+  const macLookup = async () => macSession.owner;
+  await assert.rejects(focusSession(macSession, macLookup, execute, "darwin"),
+    /^Error: Brought kitty forward without selecting the session's tab\. Set allow_remote_control and listen_on/);
+  assert.deepEqual(calls, [["/usr/bin/open", "-b", "net.kovidgoyal.kitty"]]);
+
+  // When raising fails too, the key reports why the tab couldn't be selected.
+  const failing = async (command) => {
+    if (command === "/usr/bin/open") throw new Error("open failed");
+    return { stdout: "" };
+  };
+  await assert.rejects(focusSession(macSession, macLookup, failing, "darwin"), /^Error: Set allow_remote_control and listen_on/);
+});
+
+test("a session without a recorded target asks for another prompt instead of crashing", async () => {
+  const { execute } = recorder();
+  const macSession = { owner: { ...owner, tty: "ttys007" }, app: "kitty", cwd: "/project" };
+  const macLookup = async () => macSession.owner;
+  await assert.rejects(focusSession(macSession, macLookup, execute, "darwin"), /Send a prompt in it, then try again/);
+  await assert.rejects(newSession(macSession, macLookup, execute, "darwin"), /Send a prompt in it, then try again/);
 });

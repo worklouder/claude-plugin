@@ -8,15 +8,16 @@ import { readOwner } from "./identify.mjs";
 const run = promisify(execFile);
 
 // Why a key can't use a session that shows lights only. The reasons differ by platform: macOS
-// supports five terminal apps, Linux any terminal on a desktop that can raise windows.
+// supports five terminal apps; Linux selects tabs in four and raises any other terminal's window
+// where the desktop allows it.
 const LIGHTS_ONLY = {
   darwin: {
     focus: "This session is outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop, or uses a terminal multiplexer.",
     open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm or Claude Desktop first.",
   },
   linux: {
-    focus: "This session shows lights only: it runs in tmux or screen, or its desktop can't raise windows.",
-    open: "New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.",
+    focus: "This session shows lights only: it runs in tmux or screen, or in a terminal other than kitty, WezTerm, Konsole and Ghostty on a desktop that can't raise windows.",
+    open: "New Chat needs kitty, WezTerm, Konsole or Ghostty. Start claude in a new tab yourself.",
   },
 };
 

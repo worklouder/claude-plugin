@@ -19,14 +19,36 @@ async function isStillRunning(session, ownerLookup) {
   return sameOwner(await ownerLookup(session.owner.pid), session.owner);
 }
 
+// Where the session is in the terminal, recorded by the hook. Without it, no tab can be selected.
+function hasTarget(session) {
+  return typeof session.target === "object" && session.target !== null;
+}
+
+function selectTab(driver, session, execute) {
+  if (!hasTarget(session)) throw new Error("The plugin didn't record where this session is in the terminal. Send a prompt in it, then try again.");
+  return driver.focus(session.target, execute);
+}
+
+// The tab couldn't be selected, for example because kitty isn't set up for remote control: the window
+// still comes forward, as it does for any other terminal, and the error says why the tab wasn't selected.
+async function raiseWithoutTab(failure, raiseWindow, session, { name, ownerLookup, execute }) {
+  try {
+    await raiseWindow(session, ownerLookup, execute);
+  } catch {
+    return failure;
+  }
+  return new Error(`Brought ${name} forward without selecting the session's tab. ${failure.message}`, { cause: failure });
+}
+
 // Selects the session's tab, then raises the terminal's window, which selecting a tab doesn't always
-// do. Raising is best effort: the tab is already selected.
-async function focusControlledTerminal(driver, raiseWindow, session, { name, ownerLookup, execute }) {
+// do. Raising is best effort once the tab is selected.
+async function focusControlledTerminal(driver, raiseWindow, session, tools) {
+  const { name, ownerLookup, execute } = tools;
   if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
   try {
-    await driver.focus(session.target, execute);
+    await selectTab(driver, session, execute);
   } catch (error) {
-    throw commandFailure(error, name);
+    throw await raiseWithoutTab(commandFailure(error, name), raiseWindow, session, tools);
   }
   await raiseWindow(session, ownerLookup, execute).catch(() => {});
 }
@@ -35,6 +57,9 @@ async function focusControlledTerminal(driver, raiseWindow, session, { name, own
 async function openControlledTerminal(driver, session, { name, ownerLookup, execute }) {
   if (!session.cwd || !await isStillRunning(session, ownerLookup)) {
     throw new Error("Select an active Claude Code session first.");
+  }
+  if (!hasTarget(session)) {
+    throw new Error("The plugin didn't record where this session is in the terminal. Send a prompt in it, then try again.");
   }
   try {
     await driver.open(session.target, session.cwd, execute);

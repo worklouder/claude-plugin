@@ -11,6 +11,13 @@ export function detectKonsole(env) {
   return { service: env.KONSOLE_DBUS_SERVICE, window: env.KONSOLE_DBUS_WINDOW, session: session[1] };
 }
 
+// Konsole 25.12 and later refuse runCommand with AccessDenied ("Security sensitive DBus API is
+// disabled in the settings") unless that setting is on. https://bugs.kde.org/show_bug.cgi?id=513428
+function isSecuritySettingOff(error) {
+  const text = `${error.stderr ?? ""} ${error.message ?? ""}`;
+  return /AccessDenied|Security sensitive DBus API/i.test(text);
+}
+
 function call(target, execute, path, method, ...args) {
   return execute("dbus-send", ["--session", "--print-reply", `--dest=${target.service}`, path, method, ...args], COMMAND_OPTIONS);
 }
@@ -25,8 +32,8 @@ const driver = {
     if (!session) throw new Error("Konsole did not report the new tab.");
     try {
       await call(target, execute, `/Sessions/${session}`, "org.kde.konsole.Session.runCommand", `string:${START_COMMAND}`);
-    } catch {
-      // Konsole 25.12 and later refuse runCommand unless this setting is on.
+    } catch (error) {
+      if (!isSecuritySettingOff(error)) throw error;
       throw new Error("Konsole opened a tab in the project. Start claude there, or turn on \"Enable the security sensitive parts of the DBus API\" in Konsole's settings.");
     }
   },
