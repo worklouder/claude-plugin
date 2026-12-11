@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { selectLinuxClientTab } from "../src/sessions/apps.mjs";
+import { createTmuxLinux, detectTmux, parseClients } from "../src/sessions/drivers/tmux.mjs";
 import { hookEvent } from "../src/sessions/identify.mjs";
-import { focusSession, focusTmuxSession, newSession } from "../src/sessions/open-session.mjs";
-import { detectTmux, parseClients } from "../src/sessions/tmux.mjs";
+import { focusSession, newSession } from "../src/sessions/open-session.mjs";
 
 const owner = { pid: 100, tty: "pts/7", started: "9113" };
 const lookup = async () => owner;
@@ -22,6 +23,11 @@ function recorder(replies = {}) {
   };
   const tmuxCalls = () => calls.filter(([command]) => command === "tmux").map((call) => call.slice(3).join(" "));
   return { calls, execute, tmuxCalls };
+}
+
+// Focuses through the tmux driver with the client's environment replaced, as the app does on Linux.
+function focusTmuxSession(session, ownerLookup, execute, environmentOf) {
+  return createTmuxLinux(selectLinuxClientTab, environmentOf).focus(session, { ownerLookup, execute });
 }
 
 test("tmux sessions record their server and pane on Linux, and still show lights only on macOS", () => {
@@ -52,19 +58,19 @@ test("tmux clients are listed most recently active first", () => {
 test("a tmux key selects the pane, moving a client to it only when none shows it", async () => {
   const noTerminal = async () => null;
   const attached = recorder({ "display-message": "$2\n", "list-clients": "10 501 $1 /dev/pts/1\n20 502 $2 /dev/pts/2\n" });
-  await focusTmuxSession(session, lookup, attached.execute, "linux", noTerminal);
+  await focusTmuxSession(session, lookup, attached.execute, noTerminal);
   assert.deepEqual(attached.calls[0].slice(0, 3), ["tmux", "-S", "/tmp/tmux-1000/default"]);
   assert.deepEqual(attached.tmuxCalls().slice(2), ["select-window -t %4", "select-pane -t %4"]);
 
   const elsewhere = recorder({ "display-message": "$2\n", "list-clients": "10 501 $1 /dev/pts/1\n30 503 $3 /dev/pts/3\n" });
-  await focusTmuxSession(session, lookup, elsewhere.execute, "linux", noTerminal);
+  await focusTmuxSession(session, lookup, elsewhere.execute, noTerminal);
   assert.equal(elsewhere.tmuxCalls().at(-1), "switch-client -c /dev/pts/3 -t $2");
 
   const detached = recorder({ "display-message": "$2\n", "list-clients": "" });
-  await assert.rejects(focusTmuxSession(session, lookup, detached.execute, "linux", noTerminal), /No terminal is attached/);
-  await assert.rejects(focusSession(session, async () => ({ ...owner, started: "1" }), detached.execute), /closed/);
+  await assert.rejects(focusTmuxSession(session, lookup, detached.execute, noTerminal), /No terminal is attached/);
+  await assert.rejects(focusSession(session, async () => ({ ...owner, started: "1" }), detached.execute, "linux"), /closed/);
   const absent = Object.assign(new Error("spawn tmux ENOENT"), { code: "ENOENT" });
-  await assert.rejects(focusTmuxSession(session, lookup, recorder({ tmux: absent }).execute, "linux", noTerminal), /tmux command was not found/);
+  await assert.rejects(focusTmuxSession(session, lookup, recorder({ tmux: absent }).execute, noTerminal), /tmux command was not found/);
 });
 
 test("the terminal around the tmux client selects the client's tab", async () => {
@@ -74,20 +80,19 @@ test("the terminal around the tmux client selects the client's tab", async () =>
     return { KITTY_WINDOW_ID: "9", KITTY_LISTEN_ON: "unix:@kitty" };
   };
   const { calls, execute } = recorder({ "display-message": "$2\n", "list-clients": "20 502 $2 /dev/pts/2\n" });
-  await focusTmuxSession(session, lookup, execute, "linux", environmentOf);
+  await focusTmuxSession(session, lookup, execute, environmentOf);
   assert.deepEqual(environments, [502]);
   assert.ok(calls.some((call) => call.join(" ") === "kitty @ --to unix:@kitty focus-window --match id:9"));
 
-  // Not written for macOS yet: only the pane is selected.
-  const mac = recorder({ "display-message": "$2\n", "list-clients": "20 502 $2 /dev/ttys002\n" });
-  await focusTmuxSession(session, lookup, mac.execute, "darwin", environmentOf);
-  assert.deepEqual(environments, [502]);
-  assert.ok(mac.calls.every(([command]) => command === "tmux"));
+  // Not written for macOS yet: a tmux session there shows lights only.
+  const mac = recorder();
+  await assert.rejects(focusSession(session, lookup, mac.execute, "darwin"), /outside Terminal/);
+  assert.deepEqual(mac.calls, []);
 });
 
 test("New Chat opens a tmux window next to the session's and starts claude in it", async () => {
   const { tmuxCalls, execute } = recorder({ "new-window": "%9\n" });
-  await newSession(session, lookup, execute);
+  await newSession(session, lookup, execute, "linux");
   assert.deepEqual(tmuxCalls(), ["new-window -a -t %4 -c /project -P -F #{pane_id}", "send-keys -t %9 claude Enter"]);
-  await assert.rejects(newSession({ ...session, cwd: null }, lookup, execute), /Select an active/);
+  await assert.rejects(newSession({ ...session, cwd: null }, lookup, execute, "linux"), /Select an active/);
 });

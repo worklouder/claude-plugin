@@ -1,6 +1,6 @@
-// Terminal, iTerm2 and Ghostty: bringing a session's tab forward and opening a new tab that runs
-// claude, through AppleScript. Each script finds the session's tab by its TTY.
-import { APPS, sameOwner } from "./identify.mjs";
+// macOS: Terminal, iTerm2 and Ghostty, through AppleScript: bringing a session's tab forward and
+// opening a new tab that runs claude. Each script finds the session's tab by its TTY.
+import { sameOwner } from "../identify.mjs";
 
 const SELECT_TAB = `
 on run argv
@@ -123,8 +123,7 @@ end run`;
 
 const NEW_SCRIPTS = { terminal: NEW_TERMINAL, iterm2: NEW_ITERM, ghostty: NEW_GHOSTTY };
 
-function scriptFailure(error, app, action) {
-  const name = APPS[app];
+function scriptFailure(error, app, name, action) {
   if (error.stderr?.includes("(-1743)")) {
     return new Error(`Allow the helper to control ${name} in macOS Privacy & Security → Automation.`);
   }
@@ -142,29 +141,28 @@ async function isStillRunning(session, ownerLookup) {
   return sameOwner(owner, session.owner);
 }
 
-export function isTerminalApp(app) {
-  return Boolean(FOCUS_SCRIPTS[app]);
-}
-
-export async function focusTerminalSession(session, ownerLookup, execute) {
+// name is the app's name for error messages (apps.mjs).
+async function focusTerminalSession(session, { name, ownerLookup, execute }) {
   if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
   const args = ["-e", FOCUS_SCRIPTS[session.app], `/dev/${session.owner.tty}`];
   try {
     await execute("/usr/bin/osascript", args, { timeout: 5000 });
   } catch (error) {
-    throw scriptFailure(error, session.app, "activate the Claude Code session");
+    throw scriptFailure(error, session.app, name, "activate the Claude Code session");
   }
 }
 
 // New Chat opens a tab next to the selected session, in the same folder.
-export async function newTerminalSession(session, ownerLookup, execute) {
-  const noSession = new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.");
+async function newTerminalSession(session, { name, ownerLookup, execute }) {
+  const noSession = new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm or Claude Desktop first.");
   if (!session.cwd) throw noSession;
   if (!await isStillRunning(session, ownerLookup)) throw noSession;
   const args = ["-e", NEW_SCRIPTS[session.app], `/dev/${session.owner.tty}`, session.cwd];
   try {
     await execute("/usr/bin/osascript", args, { timeout: 5000 });
   } catch (error) {
-    throw scriptFailure(error, session.app, "open a new Claude Code session");
+    throw scriptFailure(error, session.app, name, "open a new Claude Code session");
   }
 }
+
+export const APPLE_SCRIPT = Object.freeze({ focus: focusTerminalSession, open: newTerminalSession });

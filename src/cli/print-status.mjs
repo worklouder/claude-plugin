@@ -1,13 +1,12 @@
 // The text /worklouder:status prints.
+import { appOf } from "../sessions/apps.mjs";
 import { defaultPort } from "../shared/locations.mjs";
 
 // Where an Agent Key's session runs.
 function describePlace(slot) {
-  if (slot.app === "desktop" && slot.stopped) return "Claude Desktop (stopped)";
-  if (slot.app === "desktop") return "Claude Desktop";
-  if (!slot.app) return `${slot.tty} (lights only)`;
-  if (slot.app === "window") return `${slot.tty} (window only)`;
-  return slot.tty;
+  const app = appOf(slot);
+  if (!app) return `${slot.tty} (lights only)`;
+  return app.describePlace(slot);
 }
 
 function describeLayer(added) {

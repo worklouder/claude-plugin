@@ -4,8 +4,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { EVENT_STATES } from "./events.mjs";
 import { readLinuxOwner } from "./linux-processes.mjs";
-import { detectLinuxTerminal } from "./linux-terminals.mjs";
-import { detectTmux } from "./tmux.mjs";
+import { detectGhosttyGtk } from "./drivers/ghostty-gtk.mjs";
+import { detectKitty } from "./drivers/kitty.mjs";
+import { detectKonsole } from "./drivers/konsole.mjs";
+import { detectTmux } from "./drivers/tmux.mjs";
+import { detectWezterm } from "./drivers/wezterm.mjs";
 
 const run = promisify(execFile);
 // macOS names pseudo-terminals ttys007, Linux names them pts/7.
@@ -18,11 +21,19 @@ const TERMINALS = new Map([
   ["iTerm.app", "iterm2"],
   ["ghostty", "ghostty"],
 ]);
-export const APPS = { terminal: "Terminal", iterm2: "iTerm2", ghostty: "Ghostty", desktop: "Claude Desktop" };
-// Linux: the session's terminal window can be raised, but not a tab inside it (sessions/windows.mjs).
-export const WINDOW = "window";
-// A pane in tmux (tmux.mjs).
-export const TMUX = "tmux";
+// Terminals the plugin selects tabs in through their own interface, checked in this order on each
+// platform: each app's key in APPS and its
+// driver's detect(env), which returns where the session is in the terminal (target) or null.
+const LINUX_TERMINALS = [
+  ["kitty", detectKitty],
+  ["wezterm", detectWezterm],
+  ["konsole", detectKonsole],
+  ["ghostty", detectGhosttyGtk],
+];
+const MAC_TERMINALS = [
+  ["kitty", detectKitty],
+  ["wezterm", detectWezterm],
+];
 
 // Parses `ps -o tty=,lstart=`. Claude Desktop runs each session's process without a TTY, so tty is null then.
 export function parseOwner(pid, stdout) {
@@ -72,21 +83,43 @@ export function isDesktopId(value) {
   return typeof value === "string" && DESKTOP_ID.test(value);
 }
 
+// The terminal a session runs in, from the variables each terminal sets in its shell: { app, target },
+// or null when it's none of them.
+function detectControlledTerminal(env, terminals) {
+  for (const [app, detect] of terminals) {
+    const target = detect(env);
+    if (target) return { app, target };
+  }
+  return null;
+}
+
+// The Linux terminal named by a process's environment: { app, target }, or null. tmux also uses it for
+// the terminal its client runs in (drivers/tmux.mjs).
+export function detectLinuxTerminal(env) {
+  return detectControlledTerminal(env, LINUX_TERMINALS);
+}
+
 // Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only,
-// except in tmux on Linux, where the session's pane is selected (tmux.mjs).
-// On Linux, kitty, WezTerm, Konsole and Ghostty select the session's tab (linux-terminals.mjs) and keep
-// where it is in target; in other terminals the window is raised when the desktop allows it (host.windows).
-function terminalApp(env, host) {
+// except in tmux on Linux, where the session's pane is selected (drivers/tmux.mjs).
+// On Linux, kitty, WezTerm, Konsole and Ghostty select the session's tab and keep where it is in target.
+// In other terminals the window is raised when the desktop allows it (host.windows): the
+// "linuxWindowOnly" app in apps.mjs. On macOS kitty and WezTerm also select the session's tab; the
+// other macOS terminals are found from TERM_PROGRAM.
+function detectTerminalApp(env, host) {
   if (env.STY) return { app: null };
   const tmux = detectTmux(env, host.platform);
-  if (tmux) return { app: TMUX, target: tmux };
+  if (tmux) return { app: "tmux", target: tmux };
   if (env.TMUX) return { app: null };
   if (host.platform === "linux") {
     const terminal = detectLinuxTerminal(env);
     if (terminal) return terminal;
-    if (host.windows) return { app: WINDOW };
+    if (host.windows) return { app: "linuxWindowOnly" };
     return { app: null };
   }
+  // kitty doesn't set TERM_PROGRAM, and a terminal started from another terminal's shell inherits that
+  // terminal's, so each terminal's own variables come first.
+  const terminal = detectControlledTerminal(env, MAC_TERMINALS);
+  if (terminal) return terminal;
   return { app: TERMINALS.get(env.TERM_PROGRAM) ?? null };
 }
 
@@ -101,8 +134,8 @@ function isIgnored(raw, env) {
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId?, target? }
-// app is "terminal", "iterm2", "ghostty", "desktop", or null for a session that shows lights only.
-// On Linux it can also be "kitty", "wezterm", "konsole", "ghostty-gtk" or "tmux", with target, or "window".
+// app is a key of APPS (apps.mjs), or null for a session that shows lights only. kitty and WezTerm
+// (macOS and Linux), and Konsole, Ghostty and tmux on Linux, come with target: where the session is in them.
 // host.windows says whether the session's desktop can raise windows (Linux only).
 export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;
@@ -120,7 +153,7 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now(), host =
   }
   // A process without a TTY outside Claude Desktop, such as claude -p in a script, has no tab to show.
   if (!owner.tty && event !== "SessionEnd") return null;
-  const { app, target } = terminalApp(env, host);
+  const { app, target } = detectTerminalApp(env, host);
   if (target) return { id, event, at, owner, cwd, app, target };
   return { id, event, at, owner, cwd, app };
 }

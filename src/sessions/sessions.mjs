@@ -2,7 +2,7 @@
 // sessions are the six Agent Keys. This file holds the rules only: it runs no commands and reads
 // no files itself, except through the functions passed to prune and releaseArchived.
 import { basename } from "node:path";
-import { desktopSessionState } from "./desktop.mjs";
+import { desktopSessionState } from "./desktop-sessions.mjs";
 import { EVENT_STATES } from "./events.mjs";
 import { isDesktopId, isRunning, sameOwner, SESSION_ID, TTY } from "./identify.mjs";
 
@@ -20,11 +20,17 @@ function isValidUpdate(update) {
   return Number.isFinite(update.at);
 }
 
+// A Claude Desktop session outlives its process: Claude Desktop stops the process on quit, update or
+// memory pressure while the session stays in its sidebar. A terminal session ends with its process.
+function isDesktopSession(session) {
+  return session.app === "desktop";
+}
+
 // Whether an event may come from a different process than the one that owns the session so far.
 function mayChangeProcess(update, current) {
   // A restarted session announces its new process with SessionStart.
   if (update.event === "SessionStart") return true;
-  if (update.app !== "desktop") return false;
+  if (!isDesktopSession(update)) return false;
   // Claude Desktop gives a session a new process each time it resumes it, and a prompt
   // may arrive before the helper has seen that SessionStart.
   if (current.stoppedAt) return true;
@@ -45,7 +51,7 @@ export class Sessions {
     const current = this.items.get(update.id);
     // Events can arrive out of order; an older one never overwrites a newer one.
     if (current && current.at > update.at) return false;
-    const desktop = update.app === "desktop";
+    const desktop = isDesktopSession(update);
     if (desktop) {
       if (!isDesktopId(update.desktopId)) return false;
       if (current && current.desktopId !== update.desktopId) return false;
@@ -79,7 +85,7 @@ export class Sessions {
     if (update.owner.started && !sameOwner(current.owner, update.owner)) return false;
     // Claude Desktop stops a session's process on quit, update or memory pressure while the session stays
     // in its sidebar, so the Agent Key stays until releaseArchived finds the session archived or deleted.
-    if (current.app === "desktop") {
+    if (isDesktopSession(current)) {
       this.items.set(update.id, { ...current, at: update.at, stoppedAt: update.at });
       return true;
     }
@@ -126,7 +132,7 @@ export class Sessions {
     let changed = false;
     for (const session of this.items.values()) {
       if (running(session.owner.pid)) continue;
-      if (session.app !== "desktop") {
+      if (!isDesktopSession(session)) {
         if (this.remove(session.id)) changed = true;
         continue;
       }
@@ -138,7 +144,7 @@ export class Sessions {
 
   // Frees the keys of stopped desktop sessions that Claude Desktop has archived or deleted.
   async releaseArchived(readState = desktopSessionState, now = Date.now()) {
-    const stopped = [...this.items.values()].filter((session) => session.app === "desktop" && session.stoppedAt);
+    const stopped = [...this.items.values()].filter((session) => isDesktopSession(session) && session.stoppedAt);
     let changed = false;
     for (const session of stopped) {
       if (now - session.stoppedAt < ARCHIVE_DELAY) continue;

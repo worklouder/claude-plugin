@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canRaiseWindows, desktop, raiseSessionWindow, raiseWindow } from "../src/sessions/windows.mjs";
+import { canRaiseWindows, desktop, raiseSessionWindow, raiseWindow } from "../src/sessions/drivers/linux-window.mjs";
 
 const owner = { pid: 100, tty: "pts/7", started: "9113" };
 const gnomeEnv = { XDG_CURRENT_DESKTOP: "GNOME", XDG_SESSION_TYPE: "wayland" };

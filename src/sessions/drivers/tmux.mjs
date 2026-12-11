@@ -1,9 +1,10 @@
 // tmux: selecting a session's pane, moving a tmux client to it when no client shows it, and opening
 // New Chat in a new tmux window next to it. The tmux commands are the same on every platform; what
-// differs is how the terminal around the tmux client is found and brought forward (outerTerminal in
-// open-session.mjs).
-const OPTIONS = { timeout: 3000 };
-const START = "claude";
+// differs is how the terminal around the tmux client is found and brought forward (focusOuterTerminal).
+import { sameOwner } from "../identify.mjs";
+import { readEnvironment } from "../linux-processes.mjs";
+import { COMMAND_OPTIONS, START_COMMAND } from "./controlled-terminal.mjs";
+import { raiseProcessWindow } from "./linux-window.mjs";
 
 // Platforms where tmux sessions are tracked. macOS can be added once its outer terminal step exists.
 const PLATFORMS = new Set(["linux"]);
@@ -19,7 +20,7 @@ export function detectTmux(env, platform) {
 }
 
 function tmux(target, execute, args) {
-  return execute("tmux", ["-S", target.socket, ...args], OPTIONS);
+  return execute("tmux", ["-S", target.socket, ...args], COMMAND_OPTIONS);
 }
 
 // Parses `list-clients -F "#{client_activity} #{client_pid} #{session_id} #{client_tty}"`, most recently
@@ -52,5 +53,39 @@ export async function selectTmuxPane(target, execute) {
 // New Chat: a new tmux window right after the session's, in its folder, running claude.
 export async function openTmuxWindow(target, cwd, execute) {
   const { stdout } = await tmux(target, execute, ["new-window", "-a", "-t", target.pane, "-c", cwd, "-P", "-F", "#{pane_id}"]);
-  await tmux(target, execute, ["send-keys", "-t", stdout.trim(), START, "Enter"]);
+  await tmux(target, execute, ["send-keys", "-t", stdout.trim(), START_COMMAND, "Enter"]);
+}
+
+async function isStillRunning(session, ownerLookup) {
+  return sameOwner(await ownerLookup(session.owner.pid), session.owner);
+}
+
+// Brings forward the terminal a tmux client runs in. On Linux the client's environment names the
+// terminal, so a supported terminal also selects the client's tab (selectClientTab), and then the
+// window is raised. Both are best effort: the pane is already selected.
+async function focusOuterTerminal(client, execute, selectClientTab, environmentOf) {
+  const environment = await environmentOf(client.pid);
+  if (environment) await selectClientTab(environment, execute).catch(() => {});
+  await raiseProcessWindow(client.pid, execute).catch(() => {});
+}
+
+// The tmux app's focus and open on Linux, for apps.mjs. selectClientTab(environment, execute) selects
+// the tab of a supported terminal named by a tmux client's environment. environmentOf is replaced in tests.
+export function createTmuxLinux(selectClientTab, environmentOf = readEnvironment) {
+  return {
+    async focus(session, { ownerLookup, execute }) {
+      if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
+      const client = await selectTmuxPane(session.target, execute).catch((error) => {
+        if (error.code === "ENOENT") throw new Error("The tmux command was not found.");
+        throw error;
+      });
+      await focusOuterTerminal(client, execute, selectClientTab, environmentOf);
+    },
+    async open(session, { ownerLookup, execute }) {
+      if (!session.cwd || !await isStillRunning(session, ownerLookup)) {
+        throw new Error("Select an active Claude Code session first.");
+      }
+      return openTmuxWindow(session.target, session.cwd, execute);
+    },
+  };
 }
