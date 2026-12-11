@@ -139,24 +139,20 @@ export async function raiseWindow(pids, execute, env = process.env) {
   return RAISE[name](pids, execute);
 }
 
-// Raises the window of the terminal a process runs in: the nearest process above it that has a window.
+// Raises the window of the terminal that runs a session: the nearest process above it that has a window.
 // findOwners is replaced in tests.
-export async function raiseProcessWindow(pid, execute, env = process.env, findOwners = windowOwners) {
-  if (!await raiseWindow(await findOwners(pid), execute, env)) {
-    throw new Error("The session's terminal window could not be found on this desktop.");
-  }
-}
-
 export async function raiseSessionWindow(session, ownerLookup, execute, env = process.env, findOwners = windowOwners) {
   const owner = await ownerLookup(session.owner.pid);
   if (!sameOwner(owner, session.owner)) throw new Error("That Claude Code session has closed.");
-  await raiseProcessWindow(session.owner.pid, execute, env, findOwners);
+  if (!await raiseWindow(await findOwners(session.owner.pid), execute, env)) {
+    throw new Error("The session's terminal window could not be found on this desktop.");
+  }
 }
 
 // Any terminal the plugin can't select tabs in: its window comes forward, and New Chat can't open a tab.
 export const LINUX_WINDOW = Object.freeze({
   focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),
   open: async () => {
-    throw new Error("New Chat needs kitty, WezTerm, Konsole or Ghostty. Start claude in a new tab yourself.");
+    throw new Error("New Chat needs kitty, WezTerm, Konsole or Ghostty, or tmux. Start claude in a new tab yourself.");
   },
 });

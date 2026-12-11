@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { selectLinuxClientTab } from "../src/sessions/apps.mjs";
-import { createTmuxLinux, detectTmux, parseClients } from "../src/sessions/drivers/tmux.mjs";
+import { createTmuxClientFocus } from "../src/sessions/apps.mjs";
+import {
+  createTmuxDriver, detectTmux, findTmuxCommand, parseClients, parsePane, parsePsEnvironment,
+} from "../src/sessions/drivers/tmux.mjs";
 import { hookEvent } from "../src/sessions/identify.mjs";
 import { focusSession, newSession } from "../src/sessions/open-session.mjs";
 
-const owner = { pid: 100, tty: "pts/7", started: "9113" };
-const lookup = async () => owner;
+const PANE_FORMAT = "#{session_id} #{session_group} #{window_id} #{pane_tty}";
+const owner = { pid: 100, tty: "ttys004", started: "Fri Dec 11 08:00:00 2026" };
+const clientOwner = { pid: 502, tty: "ttys002", started: "Fri Dec 11 09:00:00 2026" };
+// The session's process, and the tmux client's process in the terminal's tab.
+const lookup = async (pid) => (pid === clientOwner.pid ? clientOwner : owner);
 const raw = { session_id: "session-1", hook_event_name: "SessionStart", cwd: "/project" };
-const tmuxEnv = { TMUX: "/tmp/tmux-1000/default,321,0", TMUX_PANE: "%4" };
-const session = { owner, cwd: "/project", app: "tmux", target: { socket: "/tmp/tmux-1000/default", pane: "%4" } };
+const tmuxEnv = { TMUX: "/tmp/tmux-501/default,321,0", TMUX_PANE: "%4" };
+const session = { owner, cwd: "/project", app: "tmux", target: { socket: "/tmp/tmux-501/default", pane: "%4" } };
+const findTmux = async () => "tmux";
+// The session's pane: in tmux session $2, outside any group, in window @1, on the session's TTY.
+const pane = { [PANE_FORMAT]: "$2  @1 /dev/ttys004\n" };
 
+// Records each command and answers from a table keyed by any one of its arguments, trying the keys
+// in order.
 function recorder(replies = {}) {
   const calls = [];
   const execute = async (command, args) => {
@@ -25,74 +35,163 @@ function recorder(replies = {}) {
   return { calls, execute, tmuxCalls };
 }
 
-// Focuses through the tmux driver with the client's environment replaced, as the app does on Linux.
-function focusTmuxSession(session, ownerLookup, execute, environmentOf) {
-  return createTmuxLinux(selectLinuxClientTab, environmentOf).focus(session, { ownerLookup, execute });
+function focusWith(platform, replies, focused = session) {
+  const recorded = recorder(replies);
+  const driver = createTmuxDriver(platform, createTmuxClientFocus(platform), findTmux);
+  const done = driver.focus(focused, { name: "tmux", ownerLookup: lookup, execute: recorded.execute });
+  return { ...recorded, done };
 }
 
-test("tmux sessions record their server and pane on Linux, and still show lights only on macOS", () => {
-  assert.deepEqual(detectTmux(tmuxEnv, "linux"), { socket: "/tmp/tmux-1000/default", pane: "%4" });
-  assert.equal(detectTmux(tmuxEnv, "darwin"), null);
-  assert.equal(detectTmux({ TMUX: "relative,1,0", TMUX_PANE: "%4" }, "linux"), null);
-  assert.equal(detectTmux({ TMUX: tmuxEnv.TMUX, TMUX_PANE: "4; rm" }, "linux"), null);
-  assert.equal(detectTmux({ TMUX: tmuxEnv.TMUX }, "linux"), null);
+test("tmux sessions record their server and pane on macOS and Linux", () => {
+  assert.deepEqual(detectTmux(tmuxEnv), session.target);
+  assert.equal(detectTmux({ TMUX: "relative,1,0", TMUX_PANE: "%4" }), null);
+  assert.equal(detectTmux({ TMUX: tmuxEnv.TMUX, TMUX_PANE: "4; rm" }), null);
+  assert.equal(detectTmux({ TMUX: tmuxEnv.TMUX }), null);
 
-  const linux = hookEvent(raw, owner, { ...tmuxEnv, KITTY_WINDOW_ID: "1" }, 100, { platform: "linux", windows: true });
-  assert.equal(linux.app, "tmux");
-  assert.deepEqual(linux.target, session.target);
-  assert.equal(hookEvent(raw, owner, { TMUX: tmuxEnv.TMUX }, 100, { platform: "linux", windows: true }).app, null);
-  assert.equal(hookEvent(raw, owner, { ...tmuxEnv, STY: "1.screen" }, 100, { platform: "linux", windows: true }).app, null);
-  const mac = hookEvent(raw, { ...owner, tty: "ttys007" }, { ...tmuxEnv, TERM_PROGRAM: "Apple_Terminal" }, 100, { platform: "darwin", windows: false });
-  assert.equal(mac.app, null);
-  assert.equal("target" in mac, false);
+  for (const host of [{ platform: "linux", windows: true }, { platform: "darwin", windows: false }]) {
+    // The outer terminal's variables describe where tmux started, so tmux wins over them.
+    const event = hookEvent(raw, owner, { ...tmuxEnv, KITTY_WINDOW_ID: "1", TERM_PROGRAM: "iTerm.app" }, 100, host);
+    assert.equal(event.app, "tmux", host.platform);
+    assert.deepEqual(event.target, session.target);
+    assert.equal(hookEvent(raw, owner, { TMUX: tmuxEnv.TMUX }, 100, host).app, null);
+    // tmux inside GNU screen: the pane can still be selected. screen alone shows lights only.
+    assert.equal(hookEvent(raw, owner, { ...tmuxEnv, STY: "1.screen" }, 100, host).app, "tmux");
+    assert.equal(hookEvent(raw, owner, { STY: "1.screen" }, 100, host).app, null);
+  }
 });
 
-test("tmux clients are listed most recently active first", () => {
-  assert.deepEqual(parseClients("10 501 $1 /dev/pts/1\n20 502 $2 /dev/pts/2\n"), [
-    { activity: 20, pid: 502, session: "$2", tty: "/dev/pts/2" },
-    { activity: 10, pid: 501, session: "$1", tty: "/dev/pts/1" },
+test("tmux panes and clients are parsed, with an empty group kept in place", () => {
+  assert.deepEqual(parsePane("$2  @1 /dev/ttys004\n"), { session: "$2", group: "", window: "@1", tty: "/dev/ttys004" });
+  assert.deepEqual(parsePane("$2 work @1 /dev/pts/7\n"), { session: "$2", group: "work", window: "@1", tty: "/dev/pts/7" });
+  assert.deepEqual(parseClients("10 501 0 $1  /dev/pts/1\n20 502 1 $2 work /dev/pts/2\n"), [
+    { activity: 20, pid: 502, controlMode: true, session: "$2", group: "work", tty: "/dev/pts/2" },
+    { activity: 10, pid: 501, controlMode: false, session: "$1", group: "", tty: "/dev/pts/1" },
   ]);
   assert.deepEqual(parseClients(""), []);
 });
 
-test("a tmux key selects the pane, moving a client to it only when none shows it", async () => {
-  const noTerminal = async () => null;
-  const attached = recorder({ "display-message": "$2\n", "list-clients": "10 501 $1 /dev/pts/1\n20 502 $2 /dev/pts/2\n" });
-  await focusTmuxSession(session, lookup, attached.execute, noTerminal);
-  assert.deepEqual(attached.calls[0].slice(0, 3), ["tmux", "-S", "/tmp/tmux-1000/default"]);
-  assert.deepEqual(attached.tmuxCalls().slice(2), ["select-window -t %4", "select-pane -t %4"]);
-
-  const elsewhere = recorder({ "display-message": "$2\n", "list-clients": "10 501 $1 /dev/pts/1\n30 503 $3 /dev/pts/3\n" });
-  await focusTmuxSession(session, lookup, elsewhere.execute, noTerminal);
-  assert.equal(elsewhere.tmuxCalls().at(-1), "switch-client -c /dev/pts/3 -t $2");
-
-  const detached = recorder({ "display-message": "$2\n", "list-clients": "" });
-  await assert.rejects(focusTmuxSession(session, lookup, detached.execute, noTerminal), /No terminal is attached/);
-  await assert.rejects(focusSession(session, async () => ({ ...owner, started: "1" }), detached.execute, "linux"), /closed/);
-  const absent = Object.assign(new Error("spawn tmux ENOENT"), { code: "ENOENT" });
-  await assert.rejects(focusTmuxSession(session, lookup, recorder({ tmux: absent }).execute, noTerminal), /tmux command was not found/);
+test("macOS reads a tmux client's environment from ps, after removing its command line", () => {
+  const command = "tmux new -e TERM_PROGRAM=fake -s a\n";
+  const withEnvironment = "tmux new -e TERM_PROGRAM=fake -s a TERM_PROGRAM=iTerm.app HOME=/Users/me ITERM_PROFILE=My Profile\n";
+  assert.deepEqual(parsePsEnvironment(withEnvironment, command),
+    { TERM_PROGRAM: "iTerm.app", HOME: "/Users/me", ITERM_PROFILE: "My Profile" });
+  // The process changed between the two reads, or ps printed nothing.
+  assert.equal(parsePsEnvironment("other TERM_PROGRAM=x\n", command), null);
+  assert.equal(parsePsEnvironment("", ""), null);
 });
 
-test("the terminal around the tmux client selects the client's tab", async () => {
-  const environments = [];
-  const environmentOf = async (pid) => {
-    environments.push(pid);
-    return { KITTY_WINDOW_ID: "9", KITTY_LISTEN_ON: "unix:@kitty" };
-  };
-  const { calls, execute } = recorder({ "display-message": "$2\n", "list-clients": "20 502 $2 /dev/pts/2\n" });
-  await focusTmuxSession(session, lookup, execute, environmentOf);
-  assert.deepEqual(environments, [502]);
+test("macOS finds tmux where Homebrew and MacPorts install it, because the helper may lack their PATH", async () => {
+  assert.equal(await findTmuxCommand("darwin", async (path) => path === "/usr/local/bin/tmux"), "/usr/local/bin/tmux");
+  assert.equal(await findTmuxCommand("darwin", async () => false), "tmux");
+  assert.equal(await findTmuxCommand("linux", async () => true), "tmux");
+});
+
+test("a tmux key selects the pane, moving a client to it only when none shows it", async () => {
+  const attached = focusWith("darwin", { ...pane, "list-clients": "10 501 0 $1  /dev/ttys001\n20 502 0 $2  /dev/ttys002\n" });
+  await attached.done;
+  assert.deepEqual(attached.calls[0].slice(0, 3), ["tmux", "-S", "/tmp/tmux-501/default"]);
+  assert.deepEqual(attached.tmuxCalls().slice(2), ["select-window -t $2:@1", "select-pane -t %4"]);
+
+  const elsewhere = focusWith("darwin", { ...pane, "list-clients": "10 501 0 $1  /dev/ttys001\n30 503 0 $3  /dev/ttys003\n" });
+  await elsewhere.done;
+  assert.equal(elsewhere.tmuxCalls().at(-1), "switch-client -c /dev/ttys003 -t $2");
+
+  // With no client attached the pane is still selected, so the next `tmux attach` lands on it.
+  const detached = focusWith("darwin", { ...pane, "list-clients": "" });
+  await assert.rejects(detached.done, /no terminal is attached/);
+  assert.ok(detached.tmuxCalls().includes("select-pane -t %4"));
+
+  const absent = Object.assign(new Error("spawn tmux ENOENT"), { code: "ENOENT" });
+  await assert.rejects(focusWith("darwin", { tmux: absent }).done, /tmux command was not found/);
+  await assert.rejects(focusSession(session, async () => ({ ...owner, started: "1" }), recorder().execute, "darwin"), /closed/);
+});
+
+test("a program started from a tmux shell, but running elsewhere, isn't taken for the pane", async () => {
+  // claude runs in a kitty window started from pane %4, so its TTY isn't the pane's.
+  const outside = focusWith("darwin", { [PANE_FORMAT]: "$2  @1 /dev/ttys009\n" });
+  await assert.rejects(outside.done, /doesn't run in the tmux pane/);
+  assert.deepEqual(outside.tmuxCalls(), [`display-message -p -t %4 ${PANE_FORMAT}`]);
+});
+
+test("a client showing the pane through another session in its group is used as it is", async () => {
+  const grouped = focusWith("darwin", {
+    [PANE_FORMAT]: "$1 work @1 /dev/ttys004\n",
+    "list-clients": "30 503 0 $3  /dev/ttys003\n20 502 0 $2 work /dev/ttys002\n",
+  });
+  await grouped.done;
+  // The window is selected in the session that client shows, and no client is switched.
+  assert.deepEqual(grouped.tmuxCalls().slice(2), ["select-window -t $2:@1", "select-pane -t %4"]);
+});
+
+test("a recorded tmux session without its server and pane asks for a prompt", async () => {
+  await assert.rejects(focusWith("darwin", pane, { ...session, target: undefined }).done, /didn't record where this session is in tmux/);
+  const driver = createTmuxDriver("darwin", async () => {}, findTmux);
+  await assert.rejects(driver.open({ ...session, target: { pane: "%4" } }, { ownerLookup: lookup, execute: recorder().execute }),
+    /didn't record where this session is in tmux/);
+});
+
+test("on macOS the terminal around the tmux client selects the client's tab by its TTY", async () => {
+  const shown = { ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n" };
+  const iterm = focusWith("darwin", { ...shown, "-E": "tmux attach TERM_PROGRAM=iTerm.app\n", "command=": "tmux attach\n" });
+  await iterm.done;
+  const reads = iterm.calls.filter(([command]) => command === "/bin/ps").map((call) => call.slice(1).join(" "));
+  assert.deepEqual(reads, ["-ww -p 502 -o command=", "-E -ww -p 502 -o command="]);
+  const script = iterm.calls.find(([command]) => command === "/usr/bin/osascript");
+  assert.equal(script.at(-1), "/dev/ttys002");
+
+  // A terminal the plugin doesn't know: the pane is selected, and nothing else runs.
+  const unknown = focusWith("darwin", { ...shown, "-E": "tmux attach TERM_PROGRAM=Alacritty\n", "command=": "tmux attach\n" });
+  await unknown.done;
+  assert.ok(unknown.calls.every(([command]) => command === "tmux" || command === "/bin/ps"));
+});
+
+test("iTerm2's tmux integration activates iTerm2 instead of selecting its gateway tab", async () => {
+  // A normal client and a control-mode client both show the session: the normal one is preferred.
+  const both = focusWith("darwin", { ...pane, "list-clients": "30 503 1 $2  /dev/ttys003\n20 502 0 $2  /dev/ttys002\n",
+    "-E": "tmux attach TERM_PROGRAM=iTerm.app\n", "command=": "tmux attach\n" });
+  await both.done;
+  assert.equal(both.calls.find(([command]) => command === "/usr/bin/osascript").at(-1), "/dev/ttys002");
+
+  const control = focusWith("darwin", { ...pane, "list-clients": "30 502 1 $2  /dev/ttys002\n",
+    "-E": "tmux -CC attach TERM_PROGRAM=iTerm.app\n", "command=": "tmux -CC attach\n" });
+  await control.done;
+  assert.ok(!control.calls.some(([command]) => command === "/usr/bin/osascript"));
+  assert.deepEqual(control.calls.at(-1), ["/usr/bin/open", "-b", "com.googlecode.iterm2"]);
+});
+
+test("on Linux the terminal around the tmux client selects the client's tab, then raises its window", async () => {
+  const { calls, execute } = recorder();
+  const focusClient = createTmuxClientFocus("linux");
+  // Raising the window afterwards reads /proc, which may not exist where the tests run, so only the tab matters here.
+  await focusClient({ owner: clientOwner, environment: { KITTY_WINDOW_ID: "9", KITTY_LISTEN_ON: "unix:@kitty" } },
+    { name: "tmux", ownerLookup: lookup, execute }).catch(() => {});
   assert.ok(calls.some((call) => call.join(" ") === "kitty @ --to unix:@kitty focus-window --match id:9"));
 
-  // Not written for macOS yet: a tmux session there shows lights only.
-  const mac = recorder();
-  await assert.rejects(focusSession(session, lookup, mac.execute, "darwin"), /outside Terminal/);
-  assert.deepEqual(mac.calls, []);
+  // A client inside another tmux isn't followed further.
+  const nested = recorder();
+  await createTmuxClientFocus("linux")({ owner: clientOwner, environment: tmuxEnv }, { ownerLookup: lookup, execute: nested.execute });
+  assert.deepEqual(nested.calls, []);
 });
 
-test("New Chat opens a tmux window next to the session's and starts claude in it", async () => {
-  const { tmuxCalls, execute } = recorder({ "new-window": "%9\n" });
-  await newSession(session, lookup, execute, "linux");
-  assert.deepEqual(tmuxCalls(), ["new-window -a -t %4 -c /project -P -F #{pane_id}", "send-keys -t %9 claude Enter"]);
-  await assert.rejects(newSession({ ...session, cwd: null }, lookup, execute, "linux"), /Select an active/);
+test("a terminal that can't come forward is reported after the pane is selected", async () => {
+  const failing = createTmuxDriver("darwin", async () => {
+    throw new Error("Allow the helper to control iTerm2.");
+  }, findTmux);
+  const { execute, tmuxCalls } = recorder({ ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n",
+    "-E": "tmux attach TERM_PROGRAM=iTerm.app", "command=": "tmux attach" });
+  await assert.rejects(failing.focus(session, { ownerLookup: lookup, execute }), /Selected the session's tmux pane, but its terminal didn't come forward\. Allow/);
+  assert.ok(tmuxCalls().includes("select-pane -t %4"));
+});
+
+test("New Chat opens a tmux window next to the session's window and starts claude in it", async () => {
+  for (const platform of ["darwin", "linux"]) {
+    const { tmuxCalls, execute } = recorder({ "#{window_id}": "@3\n", "new-window": "%9\n" });
+    await createTmuxDriver(platform, async () => {}, findTmux).open(session, { ownerLookup: lookup, execute });
+    assert.deepEqual(tmuxCalls(), [
+      "display-message -p -t %4 #{window_id}",
+      "new-window -a -t @3 -c /project -P -F #{pane_id}",
+      "send-keys -t %9 claude Enter",
+    ]);
+  }
+  await assert.rejects(newSession({ ...session, cwd: null }, lookup, recorder().execute, "darwin"), /Select an active/);
 });

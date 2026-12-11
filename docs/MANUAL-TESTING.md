@@ -27,6 +27,7 @@ Agent Key's session, state and app, the last key action, and which layers are ad
 | T8 | Type `/exit` in a session | Its key goes dark at once and the other sessions move up. |
 | T9 | Use the layer's plain keys | Encoder: Up/Down in a menu, Enter on press. Joystick up/down: Page Up/Down. Approve: Enter. Decline: Esc. Review Changes: `/diff`. Model: the model menu. Microphone: Space, once `/voice` is enabled. |
 | T10 | Open sessions in Terminal, iTerm2 and Ghostty at once, including an iTerm2 split pane and a second Ghostty tab | Agent Keys and the joystick switch between all of them. New Chat opens in the selected session's app. |
+| T11 | Start `claude` in two tmux windows, detach the client and attach it to another tmux session from a second tab, then press each Agent Key and New Chat | The pane is selected, the client is switched to the session when none showed it, and the client's tab comes forward. New Chat opens a tmux window next to the session's running `claude`. |
 
 ## Linux
 

@@ -114,7 +114,7 @@ src/
       ghostty-gtk.mjs         Linux: Ghostty's GTK actions over D-Bus
       controlled-terminal.mjs the steps the four above share: check the session, select its tab, raise the window
       linux-window.mjs        Linux: raise a terminal's window on GNOME, KDE, Hyprland, Sway or X11
-      tmux.mjs                tmux (Linux for now): select a pane, move a client to it, New Chat in a new window
+      tmux.mjs                macOS and Linux: tmux panes, then the terminal its client runs in, through that app
 
   device/device.mjs         the Input connection: pairing, device choice, lights, layers, key presses
 

@@ -92,7 +92,7 @@ test("navigation and new sessions run the script for the session's terminal", as
   assert.match(scripts[4], /application "Ghostty"/);
   assert.match(scripts[5], /new tab in targetWindow/);
   assert.deepEqual(calls[3][1].slice(2), ["/dev/ttys007", "/private/tmp/project"]);
-  await assert.rejects(focusOnMac({ owner, app: null }, async () => owner, execute), /outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop/);
+  await assert.rejects(focusOnMac({ owner, app: null }, async () => owner, execute), /outside Terminal, iTerm2, Ghostty, kitty, WezTerm, tmux and Claude Desktop/);
   await assert.rejects(openOnMac({ owner, app: null, cwd: "/" }, async () => owner, execute), /Select an active/);
   assert.equal(calls.length, 6);
 });

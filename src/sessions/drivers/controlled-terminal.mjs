@@ -69,13 +69,11 @@ async function openControlledTerminal(driver, session, { name, ownerLookup, exec
 }
 
 // A terminal's focus and open, for its entry in apps.mjs. raiseWindow(session, ownerLookup, execute)
-// brings the terminal's window to the front on this platform. selectTab(target, execute) selects a
-// tab without a session around it: tmux uses it for the terminal its client runs in (drivers/tmux.mjs).
+// brings the terminal's window to the front on this platform.
 export function createControlledTerminal(driver, raiseWindow) {
   return {
     focus: (session, tools) => focusControlledTerminal(driver, raiseWindow, session, tools),
     open: (session, tools) => openControlledTerminal(driver, session, tools),
-    selectTab: (target, execute) => driver.focus(target, execute),
   };
 }
 

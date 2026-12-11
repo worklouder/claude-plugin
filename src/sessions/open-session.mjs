@@ -12,12 +12,12 @@ const run = promisify(execFile);
 // where the desktop allows it.
 const LIGHTS_ONLY = {
   darwin: {
-    focus: "This session is outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop, or uses a terminal multiplexer.",
-    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm or Claude Desktop first.",
+    focus: "This session is outside Terminal, iTerm2, Ghostty, kitty, WezTerm, tmux and Claude Desktop, or runs in GNU screen.",
+    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm, tmux or Claude Desktop first.",
   },
   linux: {
     focus: "This session shows lights only: it runs in screen, or in a terminal other than kitty, WezTerm, Konsole and Ghostty on a desktop that can't raise windows.",
-    open: "New Chat needs kitty, WezTerm, Konsole or Ghostty. Start claude in a new tab yourself.",
+    open: "New Chat needs kitty, WezTerm, Konsole or Ghostty, or tmux. Start claude in a new tab yourself.",
   },
 };
 
