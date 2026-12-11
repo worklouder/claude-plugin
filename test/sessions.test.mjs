@@ -3,10 +3,19 @@ import { test } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopSessionState } from "../src/sessions/desktop.mjs";
+import { desktopSessionState } from "../src/sessions/desktop-sessions.mjs";
 import { hookEvent, parseOwner } from "../src/sessions/identify.mjs";
 import { focusSession, newSession } from "../src/sessions/open-session.mjs";
 import { Sessions } from "../src/sessions/sessions.mjs";
+
+// These cover macOS apps, so they run as on macOS whichever system runs the tests.
+function focusOnMac(session, ownerLookup, execute) {
+  return focusSession(session, ownerLookup, execute, "darwin");
+}
+
+function openOnMac(session, ownerLookup, execute) {
+  return newSession(session, ownerLookup, execute, "darwin");
+}
 
 const owner = { pid: 100, tty: "ttys007", started: "Tue Nov 10 12:00:00 2026" };
 const env = { TERM_PROGRAM: "Apple_Terminal" };
@@ -49,11 +58,11 @@ test("Agent Key slots remain stable across state changes and release on session 
 test("navigation passes the exact verified TTY to AppleScript and refuses a reused PID", async () => {
   const update = event("SessionStart");
   let execution;
-  await focusSession(update, async () => owner, async (...args) => { execution = args; });
+  await focusOnMac(update, async () => owner, async (...args) => { execution = args; });
   assert.equal(execution[0], "/usr/bin/osascript");
   assert.equal(execution[1].at(-1), "/dev/ttys007");
   execution = null;
-  await assert.rejects(focusSession(update, async () => ({ ...owner, started: "later" }), () => { execution = true; }), /closed/);
+  await assert.rejects(focusOnMac(update, async () => ({ ...owner, started: "later" }), () => { execution = true; }), /closed/);
   assert.equal(execution, null);
 });
 
@@ -72,8 +81,8 @@ test("navigation and new sessions run the script for the session's terminal", as
   const execute = async (...args) => { calls.push(args); };
   for (const terminal of ["terminal", "iterm2", "ghostty"]) {
     const session = { owner, app: terminal, cwd: "/private/tmp/project" };
-    await focusSession(session, async () => owner, execute);
-    await newSession(session, async () => owner, execute);
+    await focusOnMac(session, async () => owner, execute);
+    await openOnMac(session, async () => owner, execute);
   }
   const scripts = calls.map(([, args]) => args[1]);
   assert.equal(new Set(scripts).size, 6);
@@ -83,18 +92,18 @@ test("navigation and new sessions run the script for the session's terminal", as
   assert.match(scripts[4], /application "Ghostty"/);
   assert.match(scripts[5], /new tab in targetWindow/);
   assert.deepEqual(calls[3][1].slice(2), ["/dev/ttys007", "/private/tmp/project"]);
-  await assert.rejects(focusSession({ owner, app: null }, async () => owner, execute), /outside Terminal, iTerm2, Ghostty and Claude Desktop/);
-  await assert.rejects(newSession({ owner, app: null, cwd: "/" }, async () => owner, execute), /Select an active/);
+  await assert.rejects(focusOnMac({ owner, app: null }, async () => owner, execute), /outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop/);
+  await assert.rejects(openOnMac({ owner, app: null, cwd: "/" }, async () => owner, execute), /Select an active/);
   assert.equal(calls.length, 6);
 });
 
 test("terminal script failures name the app that needs attention", async () => {
   const fail = (stderr) => async () => { throw Object.assign(new Error("osascript failed"), { stderr }); };
   const session = (app) => ({ owner, app, cwd: "/private/tmp/project" });
-  await assert.rejects(focusSession(session("iterm2"), async () => owner, fail("execution error: (-1743)")),
+  await assert.rejects(focusOnMac(session("iterm2"), async () => owner, fail("execution error: (-1743)")),
     /control iTerm2 in macOS Privacy/);
-  await assert.rejects(focusSession(session("ghostty"), async () => owner, fail("syntax error (-2741)")), /Update Ghostty/);
-  await assert.rejects(newSession(session("ghostty"), async () => owner, fail("boom")),
+  await assert.rejects(focusOnMac(session("ghostty"), async () => owner, fail("syntax error (-2741)")), /Update Ghostty/);
+  await assert.rejects(openOnMac(session("ghostty"), async () => owner, fail("boom")),
     (error) => error.message === "Could not open a new Claude Code session in Ghostty." && error.cause.stderr === "boom");
 });
 
@@ -256,9 +265,9 @@ test("Claude Desktop sessions open through its links and then come to the front"
   const session = { app: "desktop", desktopId, owner: desktopOwner, cwd: "/Users/me/my project" };
   const scratch = "/Users/me/Library/Application Support/Claude/scratch-workspaces/a/b/scratch-1";
 
-  await focusSession(session, lookupOwner, execute);
-  await newSession(session, lookupOwner, execute);
-  await newSession({ ...session, cwd: scratch }, lookupOwner, execute);
+  await focusOnMac(session, lookupOwner, execute);
+  await openOnMac(session, lookupOwner, execute);
+  await openOnMac({ ...session, cwd: scratch }, lookupOwner, execute);
 
   const activate = ["/usr/bin/open", ["-b", "com.anthropic.claudefordesktop"]];
   assert.deepEqual(commands, [
@@ -270,11 +279,11 @@ test("Claude Desktop sessions open through its links and then come to the front"
   // A stopped session's process is gone, so focusing doesn't check it: the link resumes the session.
   assert.deepEqual(ownerLookups, []);
 
-  await assert.rejects(focusSession({ ...session, desktopId: "x" }, lookupOwner, execute), /no session ID/);
+  await assert.rejects(focusOnMac({ ...session, desktopId: "x" }, lookupOwner, execute), /no session ID/);
   const failing = async () => {
     throw new Error("no app");
   };
-  await assert.rejects(focusSession(session, lookupOwner, failing), (error) => {
+  await assert.rejects(focusOnMac(session, lookupOwner, failing), (error) => {
     assert.equal(error.message, "Could not open the Claude Code session in Claude Desktop.");
     assert.equal(error.cause.message, "no app");
     return true;

@@ -6,23 +6,27 @@
 //   name                         shown in errors and reports
 //   layer                        the device layer setup offers for it: "cli" or "desktop"
 //   firstEvent                   the hook event that opens first-run setup for it
-//   focus(session, tools)        brings the session forward; tools is { ownerLookup, execute }
-//   open(session, tools)         opens a new session next to it (New Chat)
+//   platforms                    the driver (drivers/) that reaches the app on each operating system:
+//                                { darwin?, linux? }, each { focus(session, tools), open(session, tools) }.
+//                                tools is { name, ownerLookup, execute }. An app without the current
+//                                platform shows lights only there.
 //   describeSelection(session)   what the key reports after focus
 //   describePlace(slot)          where /worklouder:status says the session runs
-import { focusDesktopSession, newDesktopSession } from "./desktop.mjs";
-import { focusLinuxTerminal, openLinuxTerminal } from "./linux-terminals.mjs";
-import { focusTerminalSession, newTerminalSession } from "./terminals.mjs";
-import { raiseSessionWindow } from "./windows.mjs";
+import { APPLE_SCRIPT } from "./drivers/applescript.mjs";
+import { CLAUDE_DESKTOP } from "./drivers/claude-desktop.mjs";
+import { GHOSTTY_GTK } from "./drivers/ghostty-gtk.mjs";
+import { KITTY_LINUX, KITTY_MAC } from "./drivers/kitty.mjs";
+import { KONSOLE_LINUX } from "./drivers/konsole.mjs";
+import { LINUX_WINDOW } from "./drivers/linux-window.mjs";
+import { WEZTERM_LINUX, WEZTERM_MAC } from "./drivers/wezterm.mjs";
 
-// Terminal, iTerm2 and Ghostty work the same way: AppleScript finds the tab by its TTY.
-function terminalApp(name) {
+// A terminal: the session's own tab is brought forward, and New Chat opens a tab next to it.
+function createTerminalApp(name, platforms) {
   return {
     name,
     layer: "cli",
     firstEvent: "SessionStart",
-    focus: (session, tools) => focusTerminalSession(session, { ...tools, name }),
-    open: (session, tools) => newTerminalSession(session, { ...tools, name }),
+    platforms,
     describeSelection: (session) => `Selected ${session.owner.tty} in ${name}.`,
     describePlace: (slot) => slot.tty,
   };
@@ -34,8 +38,7 @@ const desktopApp = {
   // Claude Desktop starts spare sessions when it launches, so a desktop session's first event is its
   // first prompt, not SessionStart.
   firstEvent: "UserPromptSubmit",
-  focus: (session, { execute }) => focusDesktopSession(session, execute),
-  open: (session, { execute }) => newDesktopSession(session, execute),
+  platforms: { darwin: CLAUDE_DESKTOP },
   describeSelection: () => "Selected a session in Claude Desktop.",
   describePlace: (slot) => {
     if (slot.stopped) return "Claude Desktop (stopped)";
@@ -43,44 +46,26 @@ const desktopApp = {
   },
 };
 
-// Linux: the session's terminal window comes forward, but not a tab inside it (windows.mjs). Any
-// terminal on a desktop that can raise windows is this app.
+// Linux, any other terminal: its window comes forward, but not a tab inside it. Every terminal the
+// plugin can't select tabs in is this app, on a desktop that can raise windows.
 const linuxWindowOnlyApp = {
   name: "Terminal window",
   layer: "cli",
   firstEvent: "SessionStart",
-  focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),
-  open: async () => {
-    throw new Error("New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.");
-  },
+  platforms: { linux: LINUX_WINDOW },
   describeSelection: (session) => `Raised the terminal window for ${session.owner.tty}.`,
   describePlace: (slot) => `${slot.tty} (window only)`,
 };
 
-// Linux: kitty, WezTerm, Konsole and Ghostty select the session's own tab or split through their own
-// interfaces, and open New Chat next to it (linux-terminals.mjs).
-function linuxTerminalApp(name) {
-  return {
-    name,
-    layer: "cli",
-    firstEvent: "SessionStart",
-    focus: (session, tools) => focusLinuxTerminal(session, { ...tools, name }),
-    open: (session, tools) => openLinuxTerminal(session, { ...tools, name }),
-    describeSelection: (session) => `Selected ${session.owner.tty} in ${name}.`,
-    describePlace: (slot) => slot.tty,
-  };
-}
-
 export const APPS = Object.freeze({
-  terminal: terminalApp("Terminal"),
-  iterm2: terminalApp("iTerm2"),
-  ghostty: terminalApp("Ghostty"),
+  terminal: createTerminalApp("Terminal", { darwin: APPLE_SCRIPT }),
+  iterm2: createTerminalApp("iTerm2", { darwin: APPLE_SCRIPT }),
+  ghostty: createTerminalApp("Ghostty", { darwin: APPLE_SCRIPT, linux: GHOSTTY_GTK }),
+  kitty: createTerminalApp("kitty", { darwin: KITTY_MAC, linux: KITTY_LINUX }),
+  wezterm: createTerminalApp("WezTerm", { darwin: WEZTERM_MAC, linux: WEZTERM_LINUX }),
+  konsole: createTerminalApp("Konsole", { linux: KONSOLE_LINUX }),
   desktop: desktopApp,
   linuxWindowOnly: linuxWindowOnlyApp,
-  kitty: linuxTerminalApp("kitty"),
-  wezterm: linuxTerminalApp("WezTerm"),
-  konsole: linuxTerminalApp("Konsole"),
-  "ghostty-gtk": linuxTerminalApp("Ghostty"),
 });
 
 // The app a session runs in, or null for a session that shows lights only. Session data comes from
@@ -89,4 +74,12 @@ export function appOf(session) {
   const key = session?.app;
   if (typeof key !== "string" || !Object.hasOwn(APPS, key)) return null;
   return APPS[key];
+}
+
+// What an Agent Key and New Chat can do for a session on this platform: { name, focus, open }, or null
+// when the session shows lights only here, because its app isn't known or isn't reached on this platform.
+export function findSessionActions(session, platform = process.platform) {
+  const app = appOf(session);
+  if (!app || !Object.hasOwn(app.platforms, platform)) return null;
+  return { name: app.name, ...app.platforms[platform] };
 }

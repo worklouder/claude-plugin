@@ -12,6 +12,15 @@ import { focusSession, lightsOnlyMessage, newSession } from "../src/sessions/ope
 import { Sessions } from "../src/sessions/sessions.mjs";
 import { dataDirectory } from "../src/shared/locations.mjs";
 
+// These cover Linux apps, so they run as on Linux whichever system runs the tests.
+function focusOnLinux(session, ownerLookup, execute) {
+  return focusSession(session, ownerLookup, execute, "linux");
+}
+
+function openOnLinux(session, ownerLookup, execute) {
+  return newSession(session, ownerLookup, execute, "linux");
+}
+
 const linux = { platform: "linux", windows: true };
 const owner = { pid: 100, tty: "pts/7", started: "9113" };
 const raw = { session_id: "session-1", hook_event_name: "SessionStart", cwd: "/home/me/project" };
@@ -86,8 +95,8 @@ test("a window-only key refuses a closed session and New Chat explains it can't 
     calls.push([command, ...args]);
     return { stdout: "111\n" };
   };
-  await assert.rejects(focusSession(session, async () => ({ ...owner, started: "1" }), execute), /closed/);
-  await assert.rejects(newSession(session, async () => owner, execute), /Start claude in a new tab yourself/);
+  await assert.rejects(focusOnLinux(session, async () => ({ ...owner, started: "1" }), execute), /closed/);
+  await assert.rejects(openOnLinux(session, async () => owner, execute), /Start claude in a new tab yourself/);
   assert.deepEqual(calls, []);
 });
 

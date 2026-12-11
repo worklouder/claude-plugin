@@ -1,8 +1,8 @@
 // Linux: raising the terminal window a session runs in. Each desktop needs its own method, and on
 // Wayland only the compositor can do it. This is the "window only" level: the window comes forward,
 // but a terminal with several tabs stays on whichever tab was showing.
-import { sameOwner } from "./identify.mjs";
-import { windowOwners } from "./linux-processes.mjs";
+import { sameOwner } from "../identify.mjs";
+import { windowOwners } from "../linux-processes.mjs";
 
 const OPTIONS = { timeout: 2000 };
 // The Window Calls GNOME Shell extension: https://extensions.gnome.org/extension/4724/window-calls/
@@ -148,3 +148,11 @@ export async function raiseSessionWindow(session, ownerLookup, execute, env = pr
     throw new Error("The session's terminal window could not be found on this desktop.");
   }
 }
+
+// Any terminal the plugin can't select tabs in: its window comes forward, and New Chat can't open a tab.
+export const LINUX_WINDOW = Object.freeze({
+  focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),
+  open: async () => {
+    throw new Error("New Chat needs a terminal the plugin can open tabs in. Start claude in a new tab yourself.");
+  },
+});

@@ -1,6 +1,6 @@
-// Terminal, iTerm2 and Ghostty: bringing a session's tab forward and opening a new tab that runs
-// claude, through AppleScript. Each script finds the session's tab by its TTY.
-import { sameOwner } from "./identify.mjs";
+// macOS: Terminal, iTerm2 and Ghostty, through AppleScript: bringing a session's tab forward and
+// opening a new tab that runs claude. Each script finds the session's tab by its TTY.
+import { sameOwner } from "../identify.mjs";
 
 const SELECT_TAB = `
 on run argv
@@ -142,7 +142,7 @@ async function isStillRunning(session, ownerLookup) {
 }
 
 // name is the app's name for error messages (apps.mjs).
-export async function focusTerminalSession(session, { name, ownerLookup, execute }) {
+async function focusTerminalSession(session, { name, ownerLookup, execute }) {
   if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
   const args = ["-e", FOCUS_SCRIPTS[session.app], `/dev/${session.owner.tty}`];
   try {
@@ -153,8 +153,8 @@ export async function focusTerminalSession(session, { name, ownerLookup, execute
 }
 
 // New Chat opens a tab next to the selected session, in the same folder.
-export async function newTerminalSession(session, { name, ownerLookup, execute }) {
-  const noSession = new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.");
+async function newTerminalSession(session, { name, ownerLookup, execute }) {
+  const noSession = new Error("Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm or Claude Desktop first.");
   if (!session.cwd) throw noSession;
   if (!await isStillRunning(session, ownerLookup)) throw noSession;
   const args = ["-e", NEW_SCRIPTS[session.app], `/dev/${session.owner.tty}`, session.cwd];
@@ -164,3 +164,5 @@ export async function newTerminalSession(session, { name, ownerLookup, execute }
     throw scriptFailure(error, session.app, name, "open a new Claude Code session");
   }
 }
+
+export const APPLE_SCRIPT = Object.freeze({ focus: focusTerminalSession, open: newTerminalSession });

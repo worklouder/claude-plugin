@@ -2,17 +2,17 @@
 // in whichever app the session runs (apps.mjs).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { appOf } from "./apps.mjs";
+import { findSessionActions } from "./apps.mjs";
 import { readOwner } from "./identify.mjs";
 
 const run = promisify(execFile);
 
 // Why a key can't use a session that shows lights only. The reasons differ by platform: macOS
-// supports three terminal apps, Linux any terminal on a desktop that can raise windows.
+// supports five terminal apps, Linux any terminal on a desktop that can raise windows.
 const LIGHTS_ONLY = {
   darwin: {
-    focus: "This session is outside Terminal, iTerm2, Ghostty and Claude Desktop, or uses a terminal multiplexer.",
-    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty or Claude Desktop first.",
+    focus: "This session is outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop, or uses a terminal multiplexer.",
+    open: "Select an active Claude Code session in Terminal, iTerm2, Ghostty, kitty, WezTerm or Claude Desktop first.",
   },
   linux: {
     focus: "This session shows lights only: it runs in tmux or screen, or its desktop can't raise windows.",
@@ -25,15 +25,15 @@ export function lightsOnlyMessage(action, platform = process.platform) {
   return messages[action];
 }
 
-// ownerLookup and execute are replaced in tests.
-export async function focusSession(session, ownerLookup = readOwner, execute = run) {
-  const app = appOf(session);
-  if (!app) throw new Error(lightsOnlyMessage("focus"));
-  return app.focus(session, { ownerLookup, execute });
+// ownerLookup, execute and platform are replaced in tests.
+export async function focusSession(session, ownerLookup = readOwner, execute = run, platform = process.platform) {
+  const actions = findSessionActions(session, platform);
+  if (!actions) throw new Error(lightsOnlyMessage("focus", platform));
+  return actions.focus(session, { name: actions.name, ownerLookup, execute });
 }
 
-export async function newSession(session, ownerLookup = readOwner, execute = run) {
-  const app = appOf(session);
-  if (!app) throw new Error(lightsOnlyMessage("open"));
-  return app.open(session, { ownerLookup, execute });
+export async function newSession(session, ownerLookup = readOwner, execute = run, platform = process.platform) {
+  const actions = findSessionActions(session, platform);
+  if (!actions) throw new Error(lightsOnlyMessage("open", platform));
+  return actions.open(session, { name: actions.name, ownerLookup, execute });
 }

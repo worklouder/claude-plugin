@@ -2,7 +2,7 @@
 // sessions are the six Agent Keys. This file holds the rules only: it runs no commands and reads
 // no files itself, except through the functions passed to prune and releaseArchived.
 import { basename } from "node:path";
-import { desktopSessionState } from "./desktop.mjs";
+import { desktopSessionState } from "./desktop-sessions.mjs";
 import { EVENT_STATES } from "./events.mjs";
 import { isDesktopId, isRunning, sameOwner, SESSION_ID, TTY } from "./identify.mjs";
 
