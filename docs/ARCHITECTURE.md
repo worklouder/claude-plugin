@@ -101,12 +101,19 @@ src/
     events.mjs              which hook events are tracked and the state each one sets
     identify.mjs            which session a hook event belongs to, and where it runs
     sessions.mjs            the session list: the rules for slots and state, no system calls
-    apps.mjs                each app a session can run in, and what keys, status and setup do for it
-    open-session.mjs        bring a session forward or open a new one, in any app
-    terminals.mjs           AppleScript for Terminal, iTerm2 and Ghostty
-    windows.mjs             Linux: raise a session's terminal window on GNOME, KDE, Hyprland, Sway or X11
+    apps.mjs                each app a session can run in, its driver on each platform, and what keys, status and setup do for it
+    open-session.mjs        bring a session forward or open a new one, through the app's driver for this platform
     linux-processes.mjs     Linux: a process's TTY, start time and parents, from /proc
-    desktop.mjs             claude:// links and Claude Desktop's session files
+    desktop-sessions.mjs    Claude Desktop's session files: when a desktop session was archived or deleted
+    drivers/                one way each to reach an app: focus(session, tools) and open(session, tools)
+      applescript.mjs         macOS: Terminal, iTerm2 and Ghostty, by the tab's TTY
+      claude-desktop.mjs      macOS: Claude Desktop, through claude:// links
+      kitty.mjs               macOS and Linux: kitty's remote control
+      wezterm.mjs             Linux: wezterm cli
+      konsole.mjs             Linux: Konsole's D-Bus API
+      ghostty-gtk.mjs         Linux: Ghostty's GTK actions over D-Bus
+      controlled-terminal.mjs the steps the four above share: check the session, select its tab, raise the window
+      linux-window.mjs        Linux: raise a terminal's window on GNOME, KDE, Hyprland, Sway or X11
 
   device/device.mjs         the Input connection: pairing, device choice, lights, layers, key presses
 
@@ -141,9 +148,11 @@ resources/
 1. Input sends `keyTriggered` with the key's identifier, such as `claude.agent.3`.
 2. `device.mjs` passes it on if it came from the selected device.
 3. `helper/keys.mjs` counts it once and queues it.
-4. `sessions/open-session.mjs` looks up the session's app in `sessions/apps.mjs` and brings the
-   session forward: AppleScript for a terminal tab, a `claude://code/continue` link for Claude Desktop,
-   or on Linux the desktop's tool for the terminal window.
+4. `sessions/open-session.mjs` looks up the session's app in `sessions/apps.mjs`, takes how that app
+   is reached on this platform, and brings the session forward: AppleScript for a terminal tab on macOS,
+   a `claude://code/continue` link for Claude Desktop, the terminal's own interface for kitty, WezTerm,
+   Konsole and Ghostty on Linux, or the desktop's tool for any other Linux terminal's window. An app
+   with nothing for this platform shows lights only.
 
 ## Where state lives
 
@@ -202,12 +211,13 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Node.js 22.4 or later is available, or can be downloaded | `scripts/worklouder`, `scripts/install-node` | Hooks do nothing until Node.js is installed. |
 | `ps -o tty=,lstart=` output format | `sessions/identify.mjs` | No session is recognised; keys stay dark. |
 | Linux: `/proc/<pid>/stat` field layout, and pseudo-terminals on device majors 136–143 | `sessions/linux-processes.mjs` | No session is recognised; keys stay dark. |
-| Linux: the terminal's window belongs to a process above the session (not a separate server process) | `sessions/windows.mjs` | The key reports that the window could not be found. |
-| Linux: the Window Calls extension's `List` and `Activate` methods | `sessions/windows.mjs` | GNOME Wayland sessions show lights only, or report that the extension needs an update. |
-| Terminal, iTerm2 and Ghostty AppleScript dictionaries expose each tab's TTY | `sessions/terminals.mjs` | Agent Keys can't bring tabs forward; the error names the app. Ghostty needs 1.4 or later. |
+| Linux: the terminal's window belongs to a process above the session (not a separate server process) | `sessions/drivers/linux-window.mjs` | The key reports that the window could not be found. |
+| kitty remote control (macOS and Linux), and on Linux `wezterm cli`, Konsole's D-Bus API and Ghostty's GTK actions (`present-surface`, `new-tab`), and the variables each sets in the shell | `sessions/drivers/` (`kitty.mjs`, `wezterm.mjs`, `konsole.mjs`, `ghostty-gtk.mjs`) | That terminal falls back to raising its window, or the key reports the terminal's error. |
+| Linux: the Window Calls extension's `List` and `Activate` methods | `sessions/drivers/linux-window.mjs` | GNOME Wayland sessions show lights only, or report that the extension needs an update. |
+| Terminal, iTerm2 and Ghostty AppleScript dictionaries expose each tab's TTY | `sessions/drivers/applescript.mjs` | Agent Keys can't bring tabs forward; the error names the app. Ghostty needs 1.4 or later. |
 | Claude Desktop sets `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and `CLAUDE_CODE_HOST_SESSION_ID=local_…` for hooks | `sessions/identify.mjs` | Desktop sessions are ignored (no TTY), so they get no keys. |
-| `claude://code/continue?session=…` opens a specific session. **Undocumented**: it backs the app's "Continue Last Claude Code Session" menu item | `sessions/desktop.mjs` | Agent Keys stop switching Claude Desktop sessions. |
-| Claude Desktop keeps sessions in `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_….json` with `isArchived` | `sessions/desktop.mjs` | Archived or deleted desktop sessions keep their keys until the helper restarts. |
+| `claude://code/continue?session=…` opens a specific session. **Undocumented**: it backs the app's "Continue Last Claude Code Session" menu item | `sessions/drivers/claude-desktop.mjs` | Agent Keys stop switching Claude Desktop sessions. |
+| Claude Desktop keeps sessions in `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_….json` with `isArchived` | `sessions/desktop-sessions.mjs` | Archived or deleted desktop sessions keep their keys until the helper restarts. |
 | Claude Desktop writes `isArchived` within 2 s of SessionEnd | `sessions/sessions.mjs` (`ARCHIVE_DELAY`) | No harm: the next check, 5 s later, sees it. |
 | Claude Desktop's keyboard shortcuts (Cmd+Enter, Cmd+Shift+I, Cmd+Shift+D, Cmd+D) | `resources/claude-desktop-layer.json` | Those keys on the Claude-Desktop layer stop working. |
 | Input reports a release and then a click for one press | `helper/keys.mjs` | A key could act twice, or not at all. |

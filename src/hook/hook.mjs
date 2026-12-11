@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { openBrowser } from "../cli/open-setup.mjs";
 import { callHelper } from "../shared/helper-connection.mjs";
 import { hookEvent, readOwner } from "../sessions/identify.mjs";
-import { canRaiseWindows } from "../sessions/windows.mjs";
+import { canRaiseWindows } from "../sessions/drivers/linux-window.mjs";
 
 const MAX_INPUT = 4 * 1024 * 1024;
 const run = promisify(execFile);
