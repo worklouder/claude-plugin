@@ -153,6 +153,6 @@ export async function raiseSessionWindow(session, ownerLookup, execute, env = pr
 export const LINUX_WINDOW = Object.freeze({
   focus: (session, { ownerLookup, execute }) => raiseSessionWindow(session, ownerLookup, execute),
   open: async () => {
-    throw new Error("New Chat needs kitty, WezTerm, Konsole or Ghostty. Start claude in a new tab yourself.");
+    throw new Error("New Chat needs kitty, WezTerm, Konsole or Ghostty, or tmux. Start claude in a new tab yourself.");
   },
 });

@@ -66,8 +66,9 @@ test("Linux sessions record their terminal and where in it they run", () => {
   assert.deepEqual(session(kitty), { id: "session-1", event: "SessionStart", at: 100, owner, cwd: "/project", app: "kitty", target: { window: "42", socket: "unix:/tmp/kitty-1" } });
   assert.equal(session({ PTYXIS_VERSION: "50.1" }).app, null);
   assert.equal(hookEvent(raw, owner, { PTYXIS_VERSION: "50.1" }, 100, { platform: "linux", windows: true }).app, "linuxWindowOnly");
-  // Inside tmux or screen the terminal's variables describe where tmux started, so they're ignored.
-  assert.equal(session({ ...kitty, TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1" }).app, null);
+  // Inside tmux or screen the terminal's variables describe where the multiplexer started, so they're
+  // ignored: tmux selects the session's pane instead (tmux.test.mjs), and screen shows lights only.
+  assert.equal(session({ ...kitty, TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1" }).app, "tmux");
   assert.equal(session({ ...kitty, STY: "1.screen" }).app, null);
   // Konsole and Ghostty's drivers are Linux only: on macOS Ghostty goes through AppleScript and Konsole
   // shows lights only. kitty and WezTerm work on both, and their variables win over an inherited TERM_PROGRAM.

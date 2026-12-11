@@ -26,7 +26,7 @@ test("only a known app counts, never an inherited property", () => {
   assert.equal(appOf({ app: "ghostty" }), APPS.ghostty);
   assert.equal(appOf({ app: "desktop" }), APPS.desktop);
   assert.equal(appOf({ app: "linuxWindowOnly" }), APPS.linuxWindowOnly);
-  for (const app of [null, undefined, "", "tmux", "toString", "constructor", "__proto__", 1]) {
+  for (const app of [null, undefined, "", "screen", "toString", "constructor", "__proto__", 1]) {
     assert.equal(appOf({ app }), null, String(app));
     assert.equal(findSessionActions({ app }, "darwin"), null, String(app));
   }

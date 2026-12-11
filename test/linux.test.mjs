@@ -134,7 +134,7 @@ test("a lights-only session's key explains why without naming macOS apps on Linu
     assert.doesNotMatch(lightsOnlyMessage(action, "linux"), /iTerm2|Claude Desktop/);
     assert.match(lightsOnlyMessage(action, "darwin"), /iTerm2, Ghostty/);
   }
-  assert.match(lightsOnlyMessage("focus", "linux"), /tmux or screen/);
+  assert.match(lightsOnlyMessage("focus", "linux"), /runs in screen/);
   // On Linux the message names the terminals that select tabs, so the user knows what would work.
   assert.match(lightsOnlyMessage("focus", "linux"), /kitty, WezTerm, Konsole and Ghostty/);
   assert.match(lightsOnlyMessage("open", "linux"), /kitty, WezTerm, Konsole or Ghostty/);

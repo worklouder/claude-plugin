@@ -91,13 +91,21 @@ Agent Keys, joystick session switching and New Chat work in these apps when Clau
 Limitations:
 
 - **Other terminals show lights only.** Sessions in VS Code, Cursor, Warp, Alacritty and other apps light their Agent Key, but pressing it, switching with the joystick, or New Chat from them does nothing. `/worklouder:status` marks them "(lights only)".
-- **Multiplexers show lights only.** Sessions inside tmux or GNU screen can't be matched to a tab, even when the multiplexer runs in a supported app.
+- **GNU screen shows lights only.** Sessions inside screen can't be matched to a tab, even when screen runs in a supported app. tmux is supported; see [tmux](#tmux).
 - **The terminal is detected from the variables it sets in the session's shell:** kitty's and WezTerm's own variables, otherwise `TERM_PROGRAM`. A session started through a wrapper that changes or removes them shows lights only.
 - **Terminal, iTerm2 and Ghostty each ask for Automation permission separately.** If you deny it, the key reports which app to allow in **Privacy & Security → Automation**.
 - **Only the first six sessions get Agent Keys.** The joystick cycles through those six; later sessions take a key when an earlier one closes.
 - **New Chat follows the selected session.** It opens in that session's app and project. In iTerm2 and Ghostty it opens a new window instead of a tab if the selected session's window has closed.
 - **Background sessions are not tracked.** Sessions started with `claude --bg` or moved to the background have no terminal tab of their own, so they don't light or use an Agent Key, even while open through `claude attach`. Use `claude agents` to manage them.
 - **Remote sessions are not tracked.** Claude Code sessions running remotely don't report to the device.
+
+### tmux
+
+Sessions inside tmux take Agent Keys like any other, on macOS and Linux. Pressing a key selects the session's tmux window and pane. If no tmux client is showing that tmux session, the most recently active client is switched to it. The plugin then brings forward the terminal that client runs in, the same way it would for a session running there directly: in a supported terminal it selects the client's tab, and on Linux any other terminal's window is raised. New Chat opens a new tmux window next to the session's, in its folder, running `claude`.
+
+| What it needs | Tested | Limits |
+| --- | --- | --- |
+| Nothing beyond `tmux` itself. On macOS the plugin looks for it in `/opt/homebrew/bin`, `/usr/local/bin` and `/opt/local/bin`, then on `PATH`. | tmux 3.6b in Ghostty 1.4.0 on macOS. Not yet on Linux. | Several clients on one tmux session: the most recently active one is brought forward. With no client attached, the pane is selected and the key reports that no terminal is attached. In a terminal the plugin doesn't support, only the pane is selected (on macOS) or the window is raised (on Linux). With iTerm2's tmux integration (`tmux -CC`), iTerm2 is brought forward and shows the selected window. A program started from a tmux shell, such as a terminal window opened from it, inherits tmux's variables; a session in it reports that it doesn't run in the tmux pane. The tmux server must be reachable at the socket in the session's `TMUX` variable. |
 
 ## Linux
 
@@ -121,7 +129,7 @@ Also on Linux:
 - **Setup** opens in your default browser with `xdg-open`.
 - **Data folder** is `$XDG_DATA_HOME/work-louder/claude-code`, normally `~/.local/share/work-louder/claude-code`.
 - **Node.js** is the `linux-x64` or `linux-arm64` build from nodejs.org, checked with `sha256sum`.
-- **tmux and GNU screen** sessions show lights only, as on macOS.
+- **tmux** sessions select their pane, as on macOS; see [tmux](#tmux). **GNU screen** sessions show lights only.
 - **Claude Desktop** isn't covered on Linux.
 
 ### Linux terminals
@@ -157,7 +165,7 @@ Run `/worklouder:status` first. It shows the Input connection, the selected devi
 - **"Input authorization was revoked", or you denied the request.** Run `/worklouder:setup` and approve **Work Louder for Claude Code** in Input.
 - **The keys light up but pressing them does nothing.** Select the **Claude-CLI** or **Claude-Desktop** layer on the device. If status says Input couldn't find the Agent Keys, run `/worklouder:setup` and add the layer.
 - **A key reports that the helper needs permission to control an app.** Allow it in **System Settings → Privacy & Security → Automation**, then press the key again.
-- **A session's key lights but can't be selected.** The session runs outside Terminal, iTerm2, Ghostty, kitty, WezTerm and Claude Desktop, or inside tmux or screen. See [Supported terminals and limitations](#supported-terminals-and-limitations).
+- **A session's key lights but can't be selected.** The session runs outside Terminal, iTerm2, Ghostty, kitty, WezTerm, tmux and Claude Desktop, or inside screen. See [Supported terminals and limitations](#supported-terminals-and-limitations).
 - **On Linux, keys show lights only, or report a missing tool.** Install what your desktop needs, as listed in [Linux](#linux), then start a new Claude Code session: the plugin checks the desktop when a session sends an event.
 - **Model picker does nothing.** In a terminal, set Option to act as Meta, as described in [Controls](#controls). In Claude Desktop, select the **Claude-Desktop** layer: the CLI layer's shortcuts don't work there.
 - **A desktop key stays lit after you closed the session.** Only archiving or deleting a session frees its key; a session that's still in Claude Desktop's sidebar keeps it.

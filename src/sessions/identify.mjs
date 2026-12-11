@@ -7,6 +7,7 @@ import { readLinuxOwner } from "./linux-processes.mjs";
 import { detectGhosttyGtk } from "./drivers/ghostty-gtk.mjs";
 import { detectKitty } from "./drivers/kitty.mjs";
 import { detectKonsole } from "./drivers/konsole.mjs";
+import { detectTmux } from "./drivers/tmux.mjs";
 import { detectWezterm } from "./drivers/wezterm.mjs";
 
 const run = promisify(execFile);
@@ -92,12 +93,18 @@ function detectControlledTerminal(env, terminals) {
   return null;
 }
 
-// Inside tmux or screen the TTY belongs to the multiplexer, not to a tab, so the session shows lights only.
+// Inside tmux the TTY belongs to tmux, not to a tab, so the session's pane is selected instead
+// (drivers/tmux.mjs). tmux comes first: in tmux inside GNU screen the pane can still be selected. In
+// screen inside tmux the pane's TTY isn't the session's, which the key reports. Inside GNU screen
+// alone the session shows lights only.
 // On Linux, kitty, WezTerm, Konsole and Ghostty select the session's tab and keep where it is in target.
 // In other terminals the window is raised when the desktop allows it (host.windows): the
 // "linuxWindowOnly" app in apps.mjs. On macOS kitty and WezTerm also select the session's tab; the
 // other macOS terminals are found from TERM_PROGRAM.
-function detectTerminalApp(env, host) {
+// apps.mjs also uses it for the terminal a tmux client runs in, from the client's environment.
+export function detectTerminalApp(env, host) {
+  const tmux = detectTmux(env);
+  if (tmux) return { app: "tmux", target: tmux };
   if (env.TMUX || env.STY) return { app: null };
   if (host.platform === "linux") {
     const terminal = detectControlledTerminal(env, LINUX_TERMINALS);
@@ -124,7 +131,7 @@ function isIgnored(raw, env) {
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId?, target? }
 // app is a key of APPS (apps.mjs), or null for a session that shows lights only. kitty and WezTerm
-// (macOS and Linux), and Konsole and Ghostty on Linux, come with target: where the session is in them.
+// and tmux (macOS and Linux), and Konsole and Ghostty on Linux, come with target: where the session is in them.
 // host.windows says whether the session's desktop can raise windows (Linux only).
 export function hookEvent(raw, owner, env = process.env, at = Date.now(), host = { platform: process.platform, windows: false }) {
   if (!owner || isIgnored(raw, env)) return null;

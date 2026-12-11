@@ -27,6 +27,7 @@ Agent Key's session, state and app, the last key action, and which layers are ad
 | T8 | Type `/exit` in a session | Its key goes dark at once and the other sessions move up. |
 | T9 | Use the layer's plain keys | Encoder: Up/Down in a menu, Enter on press. Joystick up/down: Page Up/Down. Approve: Enter. Decline: Esc. Review Changes: `/diff`. Model: the model menu. Microphone: Space, once `/voice` is enabled. |
 | T10 | Open sessions in Terminal, iTerm2 and Ghostty at once, including an iTerm2 split pane and a second Ghostty tab | Agent Keys and the joystick switch between all of them. New Chat opens in the selected session's app. |
+| T11 | Start `claude` in two tmux windows, detach the client and attach it to another tmux session from a second tab, then press each Agent Key and New Chat | The pane is selected, the client is switched to the session when none showed it, and the client's tab comes forward. New Chat opens a tmux window next to the session's running `claude`. |
 
 ## Linux
 
@@ -39,7 +40,7 @@ Run T1 to T4, T6, T8 and T9 above in any Linux terminal, then these. Use a deskt
 | L3 | Press New Chat in a terminal outside those in L4 | Nothing opens; status says to start `claude` in a new tab yourself. |
 | L4 | In kitty, WezTerm, Konsole or Ghostty, open two tabs with `claude`, then press each Agent Key and New Chat | The exact tab comes forward and the window is raised. New Chat opens a tab in the same window and folder running `claude`. |
 | L5 | On GNOME Wayland, disable Window Calls and start a new session | Status shows the session as `(lights only)`. |
-| L6 | Start `claude` inside tmux | Status shows `(lights only)`. |
+| L6 | Start `claude` in two tmux windows, detach one client and attach it to another tmux session, then press each Agent Key and New Chat | The pane is selected and its terminal comes forward; a client is switched to the session when none showed it. New Chat opens a tmux window running `claude`. In kitty, WezTerm, Konsole or Ghostty, the client's tab is selected too. |
 | L7 | With no Node.js 22.4 or later on PATH, delete the data folder's `runtime` and run `/worklouder:status` | It reports the download, then the `linux-x64` (or `linux-arm64`) Node.js is installed and used. |
 
 ## Claude Desktop
