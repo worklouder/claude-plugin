@@ -1,6 +1,6 @@
 # Work Louder for Claude Code
 
-Use a Codex Micro or Creator Micro V2 with Claude Code in Terminal, iTerm2, Ghostty, kitty or WezTerm, or in Code sessions in the Claude desktop app, on macOS. On Linux, Agent Keys light up for terminal sessions and bring their terminal window forward; see [Linux](#linux). The plugin uses InputKit to connect to the local WebSocket API in Work Louder Input. Input handles the hardware connection.
+Use a Codex Micro or Creator Micro V2 with Claude Code in Terminal, iTerm2, Ghostty, kitty or WezTerm, or in Code sessions in the Claude desktop app, on macOS. On Linux, Agent Keys light up for terminal sessions and bring their terminal window forward; see [Linux](#linux). The plugin connects to Work Louder Input through InputKit, and Input handles the hardware connection.
 
 The plugin runs on Node.js, and you don't need to install it. If your `PATH` has Node.js 22.4 or later, the plugin uses it. Otherwise, the first time it runs, it downloads the official Node.js 22.23.4 for your Mac or Linux computer from nodejs.org (about 26 MB on macOS, 30 MB on Linux), checks it against the SHA-256 hash pinned in `scripts/node-runtime`, and keeps it for later sessions. Until the download finishes, the device lights stay off; setup opens on its own once it's done.
 
@@ -12,7 +12,7 @@ On Linux, the plugin finds each session through `/proc` and raises the window of
 
 ## Install and set up
 
-1. Install the Claude Code CLI or the Claude desktop app, and open a version of Work Louder Input that supports the WebSocket API. Connect your Micro in Input.
+1. Install the Claude Code CLI or the Claude desktop app, and open Work Louder Input 1.2.0 or later. Connect your Micro in Input.
 2. Add the marketplace and install the plugin:
 
    ```sh
@@ -152,7 +152,7 @@ Limits:
 
 Run `/worklouder:status` first. It shows the Input connection, the selected device, the Agent Key slots, the last control result and the Node.js in use.
 
-- **The lights stay off and status says Input is disconnected.** Open Work Louder Input, make sure it's a version with the WebSocket API, and connect your Micro. The plugin reconnects on its own; run `/worklouder:status` again after a few seconds.
+- **The lights stay off and status says Input is disconnected.** Open Work Louder Input 1.2.0 or later and connect your Micro. The plugin reconnects on its own; run `/worklouder:status` again after a few seconds.
 - **Status says Work Louder is downloading Node.js, or that it needs Node.js 22.4 or later.** The first run downloads Node.js from nodejs.org. Check that your computer can reach nodejs.org, or install Node.js 22.4 or later yourself, then run `/worklouder:status` again.
 - **"Input authorization was revoked", or you denied the request.** Run `/worklouder:setup` and approve **Work Louder for Claude Code** in Input.
 - **The keys light up but pressing them does nothing.** Select the **Claude-CLI** or **Claude-Desktop** layer on the device. If status says Input couldn't find the Agent Keys, run `/worklouder:setup` and add the layer.
@@ -177,7 +177,7 @@ Outside Claude Code, run `scripts/worklouder port` with the same arguments from 
 ## What the plugin runs, stores and sends
 
 - **Hooks.** Claude Code runs `scripts/worklouder` on session, prompt, tool and permission events. The hooks forward only session identity (including Claude Desktop's session ID), lifecycle, process and terminal information, and the working directory to the local helper. They never send prompts, responses or tool input and output.
-- **Local helper.** The plugin starts one helper process when a session or setup command needs it. It connects to Input at `ws://127.0.0.1:19147/input`, reconnects with saved Input authorization, shares one device connection across sessions, and exits after about 90 seconds with no active sessions or setup activity.
+- **Local helper.** The plugin starts one helper process when a session or setup command needs it. It connects to Input through InputKit, reconnects with saved Input authorization, shares one device connection across sessions, and exits after about 90 seconds with no active sessions or setup activity.
 - **Setup page.** The setup page is served only on loopback, uses an ephemeral bearer token removed from the address bar, rejects other browser origins, and requires a current device and profile confirmation before each layer write. It opens in your browser once for the Claude-CLI layer and once for the Claude-Desktop layer, on the first session of each kind.
 - **Terminal control.** Agent Keys, joystick switching and New Chat use AppleScript to select a tab by its TTY or open a new one in Terminal, iTerm2 or Ghostty; macOS asks before each app is controlled the first time. In kitty and WezTerm they use the terminal's own command: `kitty @` through the socket set in `kitty.conf`, and `wezterm cli`. On Linux, the keys read `/proc` to find the terminal's process and raise its window with the desktop's tool listed in [Linux](#linux).
 - **Claude Desktop.** For desktop sessions, the keys open `claude://code/` links with `open` and bring Claude Desktop to the front. The helper reads, but never changes, Claude Desktop's session records to learn when a session is archived or deleted.
