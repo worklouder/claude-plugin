@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
 test("InputKit pairing, per-key lighting, layer confirmation and reconnection", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/worklouder-input-test-");
+  const temporary = await mkdtemp(join(tmpdir(), "worklouder-input-test-"));
   process.env.WORKLOUDER_STATE_DIR = temporary;
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(server, "listening");
   process.env.WORKLOUDER_INPUT_PORT = String(server.address().port);
-  const { Device } = await import("../src/input.mjs");
+  const { Device } = await import("../src/device/device.mjs");
   const calls = [];
   const buttons = [];
   let peer;
@@ -76,9 +77,11 @@ test("InputKit pairing, per-key lighting, layer confirmation and reconnection", 
   });
   assert.equal(lighting[5].params.brightness, 0);
   const target = device.layerTarget;
-  const layer = JSON.parse(await readFile(new URL("../resources/claude-layer.json", import.meta.url), "utf8"));
-  await assert.rejects(device.addLayer({ ...target, profileIndex: 1 }, layer), /profile changed/);
-  assert.deepEqual(await device.addLayer(target, layer), { added: true });
+  const layer = JSON.parse(await readFile(new URL("../resources/claude-cli-layer.json", import.meta.url), "utf8"));
+  await assert.rejects(device.addLayer({ ...target, profileIndex: 1 }, layer, "cli"), /profile changed/);
+  await assert.rejects(device.addLayer(target, layer, "other"), /Unknown Claude Code layer/);
+  assert.deepEqual(await device.addLayer(target, layer, "cli"), { added: true });
+  assert.deepEqual(device.layersInstalled, { cli: true, desktop: false });
   assert.equal(calls.filter(({ method }) => method === "addLayer").length, 1);
   peer.close();
   for (let index = 0; index < 40 && !calls.some(({ method }) => method === "authenticate"); index++) await delay(80);
