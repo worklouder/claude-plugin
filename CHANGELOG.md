@@ -2,6 +2,26 @@
 
 All notable changes to this plugin. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-14
+
+### Features
+
+- **linux:** download the Linux Node.js build, use the XDG data folder and open setup with xdg-open
+- **linux:** find sessions through /proc and raise their terminal window
+- **linux:** select tabs and open New Chat in kitty, WezTerm, Konsole and Ghostty
+- **linux:** select tmux panes and open New Chat in tmux
+- **sessions:** reach each app through a driver, and add kitty and WezTerm on macOS
+- **sessions:** select tmux panes on macOS and Linux
+
+### Fixes
+
+- **linux:** mention Linux in metadata and lights-only messages
+- **sessions:** raise the window when a tab can't be selected, and clearer errors
+
+### Contributors
+
+- Thanks to @BeekrBonkr for Linux support and tmux, kitty, WezTerm, Konsole and Ghostty (#11, #12, #13).
+
 ## [1.3.0] - 2026-12-03
 
 ### Breaking changes
