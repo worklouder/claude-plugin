@@ -105,16 +105,16 @@ src/
     open-session.mjs        bring a session forward or open a new one, through the app's driver for this platform
     linux-processes.mjs     Linux: a process's TTY, start time and parents, from /proc
     desktop-sessions.mjs    Claude Desktop's session files: when a desktop session was archived or deleted
-    drivers/                one way each to reach an app: focus(session, tools) and open(session, tools)
+    drivers/                one way each to reach an app: focus(session, tools), open(session, tools), and launch(...) where it can open a window running a command
       applescript.mjs         macOS: Terminal, iTerm2 and Ghostty, by the tab's TTY
       claude-desktop.mjs      macOS: Claude Desktop, through claude:// links
       kitty.mjs               macOS and Linux: kitty's remote control
-      wezterm.mjs             Linux: wezterm cli
+      wezterm.mjs             macOS and Linux: wezterm cli
       konsole.mjs             Linux: Konsole's D-Bus API
       ghostty-gtk.mjs         Linux: Ghostty's GTK actions over D-Bus
       controlled-terminal.mjs the steps the four above share: check the session, select its tab, raise the window
       linux-window.mjs        Linux: raise a terminal's window on GNOME, KDE, Hyprland, Sway or X11
-      tmux.mjs                macOS and Linux: tmux panes, then the terminal its client runs in, through that app
+      tmux.mjs                macOS and Linux: tmux panes, then the terminal its client runs in, through that app, or a new window that attaches when none is
 
   device/device.mjs         the Input connection: pairing, device choice, lights, layers, key presses
 
@@ -270,7 +270,7 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Linux: `/proc/<pid>/stat` field layout, and pseudo-terminals on device majors 136–143 | `sessions/linux-processes.mjs` | No session is recognised; keys stay dark. |
 | Linux: the terminal's window belongs to a process above the session (not a separate server process) | `sessions/drivers/linux-window.mjs` | The key reports that the window could not be found. |
 | kitty remote control (macOS and Linux), and on Linux `wezterm cli`, Konsole's D-Bus API and Ghostty's GTK actions (`present-surface`, `new-tab`), and the variables each sets in the shell | `sessions/drivers/` (`kitty.mjs`, `wezterm.mjs`, `konsole.mjs`, `ghostty-gtk.mjs`) | That terminal falls back to raising its window, or the key reports the terminal's error. |
-| tmux `list-clients` and `display-message` formats, and the `TMUX`/`TMUX_PANE` variables | `sessions/drivers/tmux.mjs` | tmux sessions show lights only, or the key reports tmux's error. |
+| tmux `list-clients` and `display-message` formats, `show-environment -g` naming the terminal tmux was started from, and the `TMUX`/`TMUX_PANE` variables | `sessions/drivers/tmux.mjs` | tmux sessions show lights only, or the key reports tmux's error. |
 | Linux: the Window Calls extension's `List` and `Activate` methods | `sessions/drivers/linux-window.mjs` | GNOME Wayland sessions show lights only, or report that the extension needs an update. |
 | Terminal, iTerm2 and Ghostty AppleScript dictionaries expose each tab's TTY | `sessions/drivers/applescript.mjs` | Agent Keys can't bring tabs forward; the error names the app. Ghostty needs 1.4 or later. |
 | Claude Desktop sets `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and `CLAUDE_CODE_HOST_SESSION_ID=local_…` for hooks | `sessions/identify.mjs` | Desktop sessions are ignored (no TTY), so they get no keys. |
