@@ -462,3 +462,19 @@ test("a session restarted in a new process drops the old process's subagents", (
   assert.equal(state(sessions), "idle");
   assert.equal(sessions.receive(agentEvent("PostToolUse", "a1", 210)), false);
 });
+
+test("a session read earlier keeps its subagents when later events change them", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  sessions.receive(agentEvent("SubagentStart", "a1", 110));
+  sessions.receive(agentEvent("PermissionRequest", "a1", 120));
+  const before = sessions.items.get("session-1");
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 130));
+  sessions.receive(agentEvent("SubagentStart", "a2", 140));
+  sessions.receive(agentEvent("SubagentStop", "a1", 150));
+  assert.deepEqual([...before.agents], [["a1", { state: "waiting", at: 120 }]]);
+  assert.equal(before.stoppedAgents.size, 0);
+  assert.deepEqual([...sessions.items.get("session-1").agents.keys()], ["a2"]);
+  assert.equal("state" in sessions.items.get("session-1"), false);
+  assert.equal(state(sessions), "working");
+});

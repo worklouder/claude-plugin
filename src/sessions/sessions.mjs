@@ -54,13 +54,12 @@ function mayChangeProcess(update, current) {
 
 // A stopped desktop session's subagents stopped with its process.
 function stopDesktopSession(session, fields) {
-  const stopped = { ...session, ...fields, ...noAgents() };
-  stopped.state = shownState(stopped);
-  return stopped;
+  return { ...session, ...fields, ...noAgents() };
 }
 
 // The state a session's key shows. The session's own waiting or error comes first, as it needs the
 // user. Then a subagent waiting on a prompt, then any running subagent, then the session's own state.
+// It's worked out when read, never stored, so it can't fall behind a change.
 function shownState(session) {
   if (session.ownState === "waiting" || session.ownState === "error") return session.ownState;
   const agentStates = [...session.agents.values()].map(({ state }) => state);
@@ -74,24 +73,64 @@ function noAgents() {
   return { agents: new Map(), stoppedAgents: new Map() };
 }
 
+// Each change to a session makes a new session object with its own maps, so no two objects share one.
+
 // Subagents run in the session's process, so they keep only while that process does.
 function agentsToKeep(update, current) {
   if (!current || !sameOwner(current.owner, update.owner)) return noAgents();
+  const agents = new Map(current.agents);
   // An approved permission stays "waiting" until the tool's PostToolUse, so the agent may be running a
   // long approved tool. A new prompt demotes it to working: if it was interrupted instead, it then expires.
   if (update.event === "UserPromptSubmit") {
-    for (const [agent, { state }] of current.agents) {
-      if (state === "waiting") current.agents.set(agent, { state: "working", at: update.at });
+    for (const [agent, { state }] of agents) {
+      if (state === "waiting") agents.set(agent, { state: "working", at: update.at });
     }
   }
-  return { agents: current.agents, stoppedAgents: current.stoppedAgents };
+  return { agents, stoppedAgents: new Map(current.stoppedAgents) };
+}
+
+// The session after one of its subagents' events, or null when the event is refused.
+function withAgentEvent(session, update) {
+  const previous = session.agents.get(update.agent);
+  // Events can arrive out of order; an older one never overwrites a newer one or revives a stopped agent.
+  if (previous && previous.at > update.at) return null;
+  if ((session.stoppedAgents.get(update.agent) ?? -Infinity) >= update.at) return null;
+  const state = AGENT_EVENT_STATES.get(update.event);
+  if (state) return withLiveAgent(session, update.agent, { state, at: update.at });
+  return withStoppedAgent(session, update.agent, update.at);
+}
+
+function withLiveAgent(session, agent, entry) {
+  if (!session.agents.has(agent) && session.agents.size >= MAX_AGENTS) return null;
+  return { ...session, agents: new Map(session.agents).set(agent, entry) };
+}
+
+function withStoppedAgent(session, agent, at) {
+  const agents = new Map(session.agents);
+  agents.delete(agent);
+  const stoppedAgents = new Map(session.stoppedAgents).set(agent, at);
+  if (stoppedAgents.size > MAX_AGENTS) stoppedAgents.delete(stoppedAgents.keys().next().value);
+  return { ...session, agents, stoppedAgents };
+}
+
+// The session without working subagents that have sent nothing for AGENT_STALE_MS, or the same session
+// when none has. Waiting ones are never expired by silence: a permission prompt can sit unanswered for
+// hours and the amber key is the only signal, as for the session's own waiting state. A new prompt
+// demotes them to working (agentsToKeep).
+function withoutSilentAgents(session, now) {
+  const agents = new Map(session.agents);
+  for (const [agent, { state, at }] of agents) {
+    if (state === "working" && now - at > AGENT_STALE_MS) agents.delete(agent);
+  }
+  if (agents.size === session.agents.size) return session;
+  return { ...session, agents };
 }
 
 export class Sessions {
-  // Session id → { id, event, at, owner, cwd, app, desktopId?, ownState, agents, stoppedAgents, state,
-  // stoppedAt? }, in arrival order. ownState is the session's own; state is what its key shows (shownState).
-  // agents: subagent id → { state, at } for each live subagent. stoppedAgents: subagent id → when it
-  // stopped, so a late event can't bring it back.
+  // Session id → { id, event, at, owner, cwd, app, desktopId?, ownState, agents, stoppedAgents,
+  // stoppedAt? }, in arrival order. ownState is the state the session's own events set; slots() adds the
+  // state its key shows. agents: subagent id → { state, at } for each live subagent. stoppedAgents:
+  // subagent id → when it stopped, so a late event can't bring it back.
   items = new Map();
   // Session id → when it ended.
   ended = new Map();
@@ -128,9 +167,7 @@ export class Sessions {
     let ownState = EVENT_STATES.get(update.event);
     // Resuming a desktop session keeps the state it showed before the app stopped it.
     if (desktop && current && update.event === "SessionStart") ownState = current.ownState;
-    const session = { ...update, ownState, ...agentsToKeep(update, current) };
-    session.state = shownState(session);
-    this.items.set(update.id, session);
+    this.items.set(update.id, { ...update, ownState, ...agentsToKeep(update, current) });
     if (update.event === "UserPromptSubmit") this.selectedId = update.id;
     return true;
   }
@@ -142,7 +179,10 @@ export class Sessions {
     const current = this.items.get(update.id);
     if (!current) return this.addFromAgent(update);
     if (current.stoppedAt || !sameOwner(current.owner, update.owner)) return false;
-    return this.applyAgentEvent(current, update);
+    const next = withAgentEvent(current, update);
+    if (!next) return false;
+    this.items.set(update.id, next);
+    return shownState(next) !== shownState(current);
   }
 
   // The helper can start after the session did; its subagent then makes the session known.
@@ -157,46 +197,10 @@ export class Sessions {
     const { agent, ...parent } = update;
     // A subagent may run in a worktree, so its cwd isn't the parent's. The parent's next own event brings
     // its cwd and real state, and at 0 lets any of its events through.
-    const session = { ...parent, cwd: null, at: 0, ownState: "idle", ...noAgents() };
-    this.applyAgentEvent(session, update);
+    const session = withAgentEvent({ ...parent, cwd: null, at: 0, ownState: "idle", ...noAgents() }, update);
+    if (!session) return false;
     this.items.set(update.id, session);
     return true;
-  }
-
-  // Returns true when the session's key changed.
-  applyAgentEvent(session, update) {
-    const previous = session.agents.get(update.agent);
-    // Events can arrive out of order; an older one never overwrites a newer one or revives a stopped agent.
-    if (previous && previous.at > update.at) return false;
-    if ((session.stoppedAgents.get(update.agent) ?? -Infinity) >= update.at) return false;
-    const state = AGENT_EVENT_STATES.get(update.event);
-    if (state) {
-      if (!previous && session.agents.size >= MAX_AGENTS) return false;
-      session.agents.set(update.agent, { state, at: update.at });
-    } else {
-      session.agents.delete(update.agent);
-      session.stoppedAgents.set(update.agent, update.at);
-      if (session.stoppedAgents.size > MAX_AGENTS) session.stoppedAgents.delete(session.stoppedAgents.keys().next().value);
-    }
-    return this.refreshShownState(session);
-  }
-
-  // Returns true when the session's key changed.
-  refreshShownState(session) {
-    const state = shownState(session);
-    if (state === session.state) return false;
-    session.state = state;
-    return true;
-  }
-
-  // Drops working subagents that have sent nothing for AGENT_STALE_MS. Waiting ones are never expired by
-  // silence: a permission prompt can sit unanswered for hours and the amber key is the only signal, as
-  // for the session's own waiting state. A new prompt demotes them to working (agentsToKeep).
-  expireSilentAgents(session, now) {
-    for (const [agent, { state, at }] of session.agents) {
-      if (state === "working" && now - at > AGENT_STALE_MS) session.agents.delete(agent);
-    }
-    return this.refreshShownState(session);
   }
 
   end(update, current) {
@@ -247,25 +251,29 @@ export class Sessions {
     return this.items.delete(id);
   }
 
-  // Drops terminal sessions whose process has exited without SessionEnd, for example after a crash.
+  // Drops terminal sessions whose process has exited without SessionEnd, for example after a crash, and
+  // subagents that have gone silent. Returns true when anything the keys show changed.
   prune(now = Date.now(), running = isRunning) {
     let changed = false;
     for (const session of this.items.values()) {
-      if (running(session.owner.pid)) {
-        if (this.expireSilentAgents(session, now)) changed = true;
-        continue;
-      }
-      if (!isDesktopSession(session)) {
+      if (!running(session.owner.pid) && !isDesktopSession(session)) {
         if (this.remove(session.id)) changed = true;
         continue;
       }
-      // A desktop session whose process ended without SessionEnd is stopped, not gone.
-      if (session.stoppedAt) continue;
-      const stopped = stopDesktopSession(session, { stoppedAt: now });
-      this.items.set(session.id, stopped);
-      if (stopped.state !== session.state) changed = true;
+      const next = this.pruneSession(session, now, running);
+      if (next === session) continue;
+      this.items.set(session.id, next);
+      if (shownState(next) !== shownState(session)) changed = true;
     }
     return changed;
+  }
+
+  // The session after pruning, or the same session when nothing changed.
+  pruneSession(session, now, running) {
+    if (running(session.owner.pid)) return withoutSilentAgents(session, now);
+    // A desktop session whose process ended without SessionEnd is stopped, not gone.
+    if (session.stoppedAt) return session;
+    return stopDesktopSession(session, { stoppedAt: now });
   }
 
   // Frees the keys of stopped desktop sessions that Claude Desktop has archived or deleted.
@@ -283,10 +291,14 @@ export class Sessions {
     return changed;
   }
 
-  // The six Agent Keys: the six oldest sessions, or null for an empty key.
+  // The six Agent Keys: the six oldest sessions, each with the state its key shows, or null for an empty key.
   slots() {
     const active = [...this.items.values()].slice(0, AGENT_KEYS);
-    return Array.from({ length: AGENT_KEYS }, (_, index) => active[index] ?? null);
+    return Array.from({ length: AGENT_KEYS }, (_, index) => {
+      const session = active[index];
+      if (!session) return null;
+      return { ...session, state: shownState(session) };
+    });
   }
 
   // What /worklouder:status and the setup page show for each key.
