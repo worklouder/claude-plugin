@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTmuxClientFocus } from "../src/sessions/apps.mjs";
+import { createTmuxAttach, createTmuxClientFocus } from "../src/sessions/apps.mjs";
 import {
-  createTmuxDriver, detectTmux, findTmuxCommand, parseClients, parsePane, parsePsEnvironment,
+  createTmuxDriver, detectTmux, findTmuxCommand, parseClients, parsePane, parsePsEnvironment, parseTmuxEnvironment,
 } from "../src/sessions/drivers/tmux.mjs";
 import { hookEvent } from "../src/sessions/identify.mjs";
 import { focusSession, newSession } from "../src/sessions/open-session.mjs";
@@ -37,7 +37,8 @@ function recorder(replies = {}) {
 
 function focusWith(platform, replies, focused = session) {
   const recorded = recorder(replies);
-  const driver = createTmuxDriver(platform, createTmuxClientFocus(platform), findTmux);
+  const driver = createTmuxDriver(platform,
+    { focusClient: createTmuxClientFocus(platform), attachInTerminal: createTmuxAttach(platform) }, findTmux);
   const done = driver.focus(focused, { name: "tmux", ownerLookup: lookup, execute: recorded.execute });
   return { ...recorded, done };
 }
@@ -96,10 +97,6 @@ test("a tmux key selects the pane, moving a client to it only when none shows it
   await elsewhere.done;
   assert.equal(elsewhere.tmuxCalls().at(-1), "switch-client -c /dev/ttys003 -t $2");
 
-  // With no client attached the pane is still selected, so the next `tmux attach` lands on it.
-  const detached = focusWith("darwin", { ...pane, "list-clients": "" });
-  await assert.rejects(detached.done, /no terminal is attached/);
-  assert.ok(detached.tmuxCalls().includes("select-pane -t %4"));
 
   const absent = Object.assign(new Error("spawn tmux ENOENT"), { code: "ENOENT" });
   await assert.rejects(focusWith("darwin", { tmux: absent }).done, /tmux command was not found/);
@@ -125,7 +122,7 @@ test("a client showing the pane through another session in its group is used as 
 
 test("a recorded tmux session without its server and pane asks for a prompt", async () => {
   await assert.rejects(focusWith("darwin", pane, { ...session, target: undefined }).done, /didn't record where this session is in tmux/);
-  const driver = createTmuxDriver("darwin", async () => {}, findTmux);
+  const driver = createTmuxDriver("darwin", { focusClient: async () => {} }, findTmux);
   await assert.rejects(driver.open({ ...session, target: { pane: "%4" } }, { ownerLookup: lookup, execute: recorder().execute }),
     /didn't record where this session is in tmux/);
 });
@@ -174,9 +171,12 @@ test("on Linux the terminal around the tmux client selects the client's tab, the
 });
 
 test("a terminal that can't come forward is reported after the pane is selected", async () => {
-  const failing = createTmuxDriver("darwin", async () => {
+  // Opening a new window fails too, so the terminal's own failure is reported.
+  const failing = createTmuxDriver("darwin", { focusClient: async () => {
     throw new Error("Allow the helper to control iTerm2.");
-  }, findTmux);
+  }, attachInTerminal: async () => {
+    throw new Error("Terminal is not allowed either.");
+  } }, findTmux);
   const { execute, tmuxCalls } = recorder({ ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n",
     "-E": "tmux attach TERM_PROGRAM=iTerm.app", "command=": "tmux attach" });
   await assert.rejects(failing.focus(session, { ownerLookup: lookup, execute }), /Selected the session's tmux pane, but its terminal didn't come forward\. Allow/);
@@ -186,7 +186,7 @@ test("a terminal that can't come forward is reported after the pane is selected"
 test("New Chat opens a tmux window next to the session's window and starts claude in it", async () => {
   for (const platform of ["darwin", "linux"]) {
     const { tmuxCalls, execute } = recorder({ "#{window_id}": "@3\n", "new-window": "%9\n" });
-    await createTmuxDriver(platform, async () => {}, findTmux).open(session, { ownerLookup: lookup, execute });
+    await createTmuxDriver(platform, { focusClient: async () => {} }, findTmux).open(session, { ownerLookup: lookup, execute });
     assert.deepEqual(tmuxCalls(), [
       "display-message -p -t %4 #{window_id}",
       "new-window -a -t @3 -c /project -P -F #{pane_id}",
@@ -194,4 +194,78 @@ test("New Chat opens a tmux window next to the session's window and starts claud
     ]);
   }
   await assert.rejects(newSession({ ...session, cwd: null }, lookup, recorder().execute, "darwin"), /Select an active/);
+});
+
+test("tmux's own environment is parsed, leaving out variables it removes", () => {
+  assert.deepEqual(parseTmuxEnvironment("TERM_PROGRAM=ghostty\n-DISPLAY\nEMPTY=\nPATH=/a=b:/c\n"),
+    { TERM_PROGRAM: "ghostty", EMPTY: "", PATH: "/a=b:/c" });
+  assert.deepEqual(parseTmuxEnvironment(""), {});
+});
+
+// No client attached: show-environment -g answers with the environment tmux started with.
+function detachedWith(platform, environment, extra = {}) {
+  return focusWith(platform, { ...pane, "list-clients": "", "show-environment": environment, "#{session_name}": "work\n", ...extra });
+}
+
+const ATTACH = ["tmux", "-S", "/tmp/tmux-501/default", "attach-session", "-t", "$2"];
+
+test("with no terminal attached, a tmux key opens a window in the terminal tmux started from", async () => {
+  const ghostty = detachedWith("darwin", "TERM_PROGRAM=ghostty\nGHOSTTY_SURFACE_ID=0x3caf4c81ec559d78\n");
+  await ghostty.done;
+  // The pane is selected first, so attaching lands on it.
+  assert.ok(ghostty.tmuxCalls().includes("select-pane -t %4"));
+  const script = ghostty.calls.find(([command]) => command === "/usr/bin/osascript");
+  assert.match(script[2], /tell application "Ghostty"/);
+  assert.equal(script[3], "'tmux' '-S' '/tmp/tmux-501/default' 'attach-session' '-t' '$2'");
+
+  // A terminal macOS can't open a window in falls back to Terminal, which every Mac has.
+  const unknown = detachedWith("darwin", "TERM_PROGRAM=Alacritty\n");
+  await unknown.done;
+  assert.match(unknown.calls.find(([command]) => command === "/usr/bin/osascript")[2], /tell application "Terminal"/);
+
+  // kitty and WezTerm open the window through their own interface, then come forward.
+  const kitty = detachedWith("darwin", "KITTY_WINDOW_ID=3\nKITTY_LISTEN_ON=unix:/tmp/kitty\n");
+  await kitty.done;
+  assert.deepEqual(kitty.calls.at(-2),
+    ["/Applications/kitty.app/Contents/MacOS/kitty", "@", "--to", "unix:/tmp/kitty", "launch", "--type=os-window", ...ATTACH]);
+  assert.deepEqual(kitty.calls.at(-1), ["/usr/bin/open", "-b", "net.kovidgoyal.kitty"]);
+
+  const wezterm = detachedWith("linux", "WEZTERM_PANE=2\nWEZTERM_UNIX_SOCKET=/tmp/wez\n");
+  await wezterm.done;
+  assert.deepEqual(wezterm.calls.at(-1), ["wezterm", "cli", "spawn", "--new-window", "--", ...ATTACH]);
+});
+
+test("a tmux key that can't open a window says how to attach", async () => {
+  // Linux has no default terminal to fall back to.
+  const linux = detachedWith("linux", "TERM=xterm-256color\n");
+  await assert.rejects(linux.done, /No terminal shows this tmux session\. Run `tmux attach -t work` to show it\. The plugin can't open/);
+  assert.ok(linux.tmuxCalls().includes("select-pane -t %4"));
+
+  const failure = Object.assign(new Error("Command failed"), { stderr: "execution error: Not authorized (-1743)" });
+  const denied = detachedWith("darwin", "TERM_PROGRAM=ghostty\n", { "/usr/bin/osascript": failure });
+  await assert.rejects(denied.done, /Run `tmux attach -t work` to show it\. Allow the helper to control Ghostty/);
+});
+
+test("a client tmux still lists after its window closed is replaced by a new window", async () => {
+  const shown = { ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n", "show-environment": "TERM_PROGRAM=ghostty\n" };
+  const opened = [];
+  const attachInTerminal = async ({ argv }) => {
+    opened.push(argv);
+  };
+
+  // The client's tab is gone, so Ghostty can't select it.
+  const gone = recorder({ ...shown, "-E": "tmux attach TERM_PROGRAM=ghostty\n", "command=": "tmux attach\n" });
+  const focusClient = async () => {
+    throw new Error("Could not activate the Claude Code session in Ghostty.");
+  };
+  await createTmuxDriver("darwin", { focusClient, attachInTerminal }, findTmux)
+    .focus(session, { ownerLookup: lookup, execute: gone.execute });
+  assert.deepEqual(opened, [ATTACH]);
+
+  // The client has exited.
+  const exited = recorder(shown);
+  const onlySession = async (pid) => (pid === owner.pid ? owner : null);
+  await createTmuxDriver("darwin", { focusClient: async () => assert.fail("no client to focus"), attachInTerminal }, findTmux)
+    .focus(session, { ownerLookup: onlySession, execute: exited.execute });
+  assert.deepEqual(opened, [ATTACH, ATTACH]);
 });
