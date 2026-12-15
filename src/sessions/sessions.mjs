@@ -81,9 +81,11 @@ function agentsToKeep(update, current) {
   const agents = new Map(current.agents);
   // An approved permission stays "waiting" until the tool's PostToolUse, so the agent may be running a
   // long approved tool. A new prompt demotes it to working: if it was interrupted instead, it then expires.
+  // It keeps its own time. The prompt's time would refuse the agent's own SubagentStop when that reaches
+  // the helper after the prompt, and would give a stopped agent a fresh AGENT_STALE_MS.
   if (update.event === "UserPromptSubmit") {
-    for (const [agent, { state }] of agents) {
-      if (state === "waiting") agents.set(agent, { state: "working", at: update.at });
+    for (const [agent, { state, at }] of agents) {
+      if (state === "waiting") agents.set(agent, { state: "working", at });
     }
   }
   return { agents, stoppedAgents: new Map(current.stoppedAgents) };
@@ -194,6 +196,8 @@ export class Sessions {
       if (sameOwner(session.owner, update.owner)) return false;
     }
     if (this.items.size >= MAX_SESSIONS) return false;
+    // A stop says nothing about the session's activity, and an internal agent sends one after most turns.
+    if (!AGENT_EVENT_STATES.get(update.event)) return false;
     const { agent, ...parent } = update;
     // A subagent may run in a worktree, so its cwd isn't the parent's. The parent's next own event brings
     // its cwd and real state, and at 0 lets any of its events through.

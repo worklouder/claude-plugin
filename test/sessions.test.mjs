@@ -85,7 +85,7 @@ test("a subagent permission prompt shows waiting until it is answered", () => {
   assert.equal(state(sessions), "working");
   sessions.receive(agentEvent("PermissionRequest", "a2", 140));
   sessions.receive(event("UserPromptSubmit", "session-1", owner, 150));
-  assert.deepEqual(sessions.slots()[0].agents.get("a2"), { state: "working", at: 150 });
+  assert.deepEqual(sessions.slots()[0].agents.get("a2"), { state: "working", at: 140 });
   assert.equal(state(sessions), "working");
 });
 
@@ -99,8 +99,9 @@ test("waiting subagents are never expired by silence; a new prompt demotes them 
   sessions.receive(event("UserPromptSubmit", "session-1", live, 500));
   sessions.receive(event("Stop", "session-1", live, 510));
   assert.equal(state(sessions), "working");
-  assert.equal(sessions.prune(500 + AGENT_STALE_MS), false);
-  assert.equal(sessions.prune(501 + AGENT_STALE_MS), true);
+  // Demoted, it keeps its own time: the prompt doesn't give it a fresh AGENT_STALE_MS.
+  assert.equal(sessions.prune(110 + AGENT_STALE_MS), false);
+  assert.equal(sessions.prune(111 + AGENT_STALE_MS), true);
   assert.equal(state(sessions), "complete");
 });
 
@@ -477,4 +478,25 @@ test("a session read earlier keeps its subagents when later events change them",
   assert.deepEqual([...sessions.items.get("session-1").agents.keys()], ["a2"]);
   assert.equal("state" in sessions.items.get("session-1"), false);
   assert.equal(state(sessions), "working");
+});
+
+test("a subagent's SubagentStop still counts when the next prompt reaches the helper first", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  sessions.receive(agentEvent("PermissionRequest", "a1", 110));
+  sessions.receive(event("Stop", "session-1", owner, 120));
+  // Hooks run in separate processes: the prompt at 210 arrives before the stop at 200.
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 210));
+  sessions.receive(event("Stop", "session-1", owner, 220));
+  assert.equal(state(sessions), "working");
+  assert.equal(sessions.receive(agentEvent("SubagentStop", "a1", 200)), true);
+  assert.equal(state(sessions), "complete");
+});
+
+test("a subagent's stop alone doesn't make its session known", () => {
+  const sessions = new Sessions();
+  assert.equal(sessions.receive(agentEvent("SubagentStop", "a1", 100)), false);
+  assert.equal(sessions.items.size, 0);
+  assert.equal(sessions.receive(agentEvent("PostToolUse", "a2", 110)), true);
+  assert.equal(sessions.items.size, 1);
 });
