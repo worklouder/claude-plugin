@@ -146,6 +146,15 @@ function isTrackedEvent(event, agent) {
   return isValidAgentId(agent) && AGENT_EVENT_STATES.has(event);
 }
 
+// Whether sending `update` may start a helper when none runs. Ending a session never does: with no
+// helper there's nothing to end. Neither does a subagent's stop: a helper that doesn't know the session
+// ignores it, and an internal agent sends one after most turns.
+export function mayStartHelper(update) {
+  if (update.event === "SessionEnd") return false;
+  if (update.agent === undefined) return true;
+  return Boolean(AGENT_EVENT_STATES.get(update.event));
+}
+
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId?, target?, agent? }
 // agent is set for a subagent's event; the session is its parent's.

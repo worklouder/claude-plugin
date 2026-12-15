@@ -18,6 +18,9 @@ const RETRY_EVERY = 40;
 const CONNECT_TIMEOUT = 300;
 const STOP_REQUEST_TIMEOUT = 800;
 const STOP_TIMEOUT = 2000;
+// How long a hook or command waits for an older helper to stop before using it anyway. Short enough
+// that the stop, the fallback request and the pings fit in a hook's 3 s timeout (hooks/hooks.json).
+const REPLACE_STOP_TIMEOUT = 1000;
 
 async function readBody(stream) {
   const parts = [];
@@ -103,6 +106,16 @@ async function isOutdated(helper) {
   return isOlderVersion(helper.version, await readPluginVersion());
 }
 
+// True when the helper stopped in time.
+async function tryToStop(helper) {
+  try {
+    await stopHelper(helper, { timeout: REPLACE_STOP_TIMEOUT });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The running helper, wherever it listens, or null. runtime.json records the port the helper bound,
 // which may differ from port.json by now. Helpers from before port.json didn't record it and always
 // used the default.
@@ -171,10 +184,12 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
   do {
     const helper = await findRunningHelper(port);
     if (helper && !replaced && await isOutdated(helper)) {
-      // Replacing it forgets the sessions it knew; each comes back with its next event.
       replaced = true;
-      await stopHelper(helper);
-      // Starting the new helper gets the whole startup time.
+      // An old helper that doesn't stop, for example one stuck on a device write, still gets this
+      // command, so the event isn't lost.
+      if (!await tryToStop(helper)) return request(port, helper.token, command, data, timeout);
+      // Replacing it forgets the sessions it knew; each comes back with its next event. Starting the
+      // new helper gets the whole startup time.
       deadline = Date.now() + startup;
       continue;
     }
@@ -214,9 +229,9 @@ async function askToStop(helper) {
 
 // Stops `helper`, a value from runningHelper(). It waits for that helper to stop answering, not for
 // the port to go quiet, because a hook may already have started a new helper on the same port.
-export async function stopHelper(helper) {
+export async function stopHelper(helper, { timeout = STOP_TIMEOUT } = {}) {
   await askToStop(helper);
-  const deadline = Date.now() + STOP_TIMEOUT;
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (!await answers(helper)) return;
     await delay(RETRY_EVERY);

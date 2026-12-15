@@ -379,3 +379,16 @@ test("callHelper keeps a helper from a newer plugin version", async (t) => {
   assert.deepEqual(await local.callHelper("status", null, { startup: 1000, timeout: 1000 }), { answeredBy: "newer" });
   assert.equal(child.exitCode, null);
 });
+
+test("callHelper uses an older helper that doesn't stop, so the event isn't lost", async (t) => {
+  // A helper from before versions were reported that answers stop but keeps running.
+  const { child, port } = await startFakeHelper(t, "a".repeat(64),
+    'res.end(JSON.stringify(command === "stop" ? {} : { answeredBy: "old" }));');
+  t.after(() => local.resetPort());
+  await local.savePort(port);
+  const started = Date.now();
+  assert.deepEqual(await local.callHelper("status", null, { startup: 1100, timeout: 450 }), { answeredBy: "old" });
+  // A hook has 3 s in all.
+  assert.ok(Date.now() - started < 2500);
+  assert.equal(child.exitCode, null);
+});

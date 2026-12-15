@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopSessionState } from "../src/sessions/desktop-sessions.mjs";
-import { hookEvent, parseOwner } from "../src/sessions/identify.mjs";
+import { hookEvent, mayStartHelper, parseOwner } from "../src/sessions/identify.mjs";
 import { focusSession, newSession } from "../src/sessions/open-session.mjs";
 import { AGENT_STALE_MS, Sessions } from "../src/sessions/sessions.mjs";
 
@@ -499,4 +499,28 @@ test("a subagent's stop alone doesn't make its session known", () => {
   assert.equal(sessions.items.size, 0);
   assert.equal(sessions.receive(agentEvent("PostToolUse", "a2", 110)), true);
   assert.equal(sessions.items.size, 1);
+});
+
+test("only events with activity may start a helper", () => {
+  assert.equal(mayStartHelper(event("SessionStart")), true);
+  assert.equal(mayStartHelper(event("Stop")), true);
+  assert.equal(mayStartHelper(event("SessionEnd")), false);
+  assert.equal(mayStartHelper(agentEvent("SubagentStart", "a1", 100)), true);
+  assert.equal(mayStartHelper(agentEvent("PostToolUse", "a1", 100)), true);
+  assert.equal(mayStartHelper(agentEvent("SubagentStop", "a1", 100)), false);
+});
+
+test("a terminal session whose process exits during a prune is removed, never marked stopped", () => {
+  const sessions = new Sessions();
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  // The process is running at the first check and gone at any later one.
+  let checks = 0;
+  const exitsAfterFirstCheck = () => {
+    checks += 1;
+    return checks === 1;
+  };
+  sessions.prune(200, exitsAfterFirstCheck);
+  const session = sessions.items.get("session-1");
+  assert.equal(session.stoppedAt, undefined);
+  assert.equal(checks, 1);
 });

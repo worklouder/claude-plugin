@@ -260,11 +260,13 @@ export class Sessions {
   prune(now = Date.now(), running = isRunning) {
     let changed = false;
     for (const session of this.items.values()) {
-      if (!running(session.owner.pid) && !isDesktopSession(session)) {
+      // Checked once: a process that exits between two checks would look like a stopped desktop session.
+      const isAlive = running(session.owner.pid);
+      if (!isAlive && !isDesktopSession(session)) {
         if (this.remove(session.id)) changed = true;
         continue;
       }
-      const next = this.pruneSession(session, now, running);
+      const next = this.pruneSession(session, now, isAlive);
       if (next === session) continue;
       this.items.set(session.id, next);
       if (shownState(next) !== shownState(session)) changed = true;
@@ -273,8 +275,8 @@ export class Sessions {
   }
 
   // The session after pruning, or the same session when nothing changed.
-  pruneSession(session, now, running) {
-    if (running(session.owner.pid)) return withoutSilentAgents(session, now);
+  pruneSession(session, now, isAlive) {
+    if (isAlive) return withoutSilentAgents(session, now);
     // A desktop session whose process ended without SessionEnd is stopped, not gone.
     if (session.stoppedAt) return session;
     return stopDesktopSession(session, { stoppedAt: now });
