@@ -123,6 +123,42 @@ end run`;
 
 const NEW_SCRIPTS = { terminal: NEW_TERMINAL, iterm2: NEW_ITERM, ghostty: NEW_GHOSTTY };
 
+// A new window that runs a command line, with no session to open it next to. Each app starts if it
+// isn't running. The shell is replaced by the command, so the window closes when the command ends.
+const RUN_TERMINAL = `
+on run argv
+  tell application "Terminal"
+    do script "exec " & item 1 of argv
+    activate
+  end tell
+end run`;
+
+const RUN_ITERM = `
+on run argv
+  tell application id "com.googlecode.iterm2"
+    set newSession to current session of (create window with default profile)
+    tell newSession to write text "exec " & item 1 of argv
+    activate
+  end tell
+end run`;
+
+const RUN_GHOSTTY = `
+on run argv
+  tell application "Ghostty"
+    set surfaceConfig to new surface configuration
+    set initial input of surfaceConfig to "exec " & item 1 of argv & linefeed
+    new window with configuration surfaceConfig
+    activate
+  end tell
+end run`;
+
+const RUN_SCRIPTS = { terminal: RUN_TERMINAL, iterm2: RUN_ITERM, ghostty: RUN_GHOSTTY };
+
+// Quotes one argument for a POSIX shell.
+export function quoteForShell(argument) {
+  return `'${argument.replaceAll("'", "'\\''")}'`;
+}
+
 function scriptFailure(error, app, name, action) {
   if (error.stderr?.includes("(-1743)")) {
     return new Error(`Allow the helper to control ${name} in macOS Privacy & Security → Automation.`);
@@ -165,4 +201,14 @@ async function newTerminalSession(session, { name, ownerLookup, execute }) {
   }
 }
 
-export const APPLE_SCRIPT = Object.freeze({ focus: focusTerminalSession, open: newTerminalSession });
+// Opens a new window in the app that runs argv, for example to attach to tmux.
+async function runInNewWindow({ app }, argv, { name, execute }) {
+  const args = ["-e", RUN_SCRIPTS[app], argv.map(quoteForShell).join(" ")];
+  try {
+    await execute("/usr/bin/osascript", args, { timeout: 5000 });
+  } catch (error) {
+    throw scriptFailure(error, app, name, "open a window");
+  }
+}
+
+export const APPLE_SCRIPT = Object.freeze({ focus: focusTerminalSession, open: newTerminalSession, launch: runInNewWindow });

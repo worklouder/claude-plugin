@@ -68,17 +68,38 @@ async function openControlledTerminal(driver, session, { name, ownerLookup, exec
   }
 }
 
-// A terminal's focus and open, for its entry in apps.mjs. raiseWindow(session, ownerLookup, execute)
-// brings the terminal's window to the front on this platform.
-export function createControlledTerminal(driver, raiseWindow) {
-  return {
+// Opens a new window that runs argv, in the terminal that target names. The terminal puts its new
+// window in front itself; activate(execute), when given, also brings the app forward.
+async function launchInControlledTerminal(driver, activate, target, argv, { name, execute }) {
+  try {
+    await driver.launch(target, argv, execute);
+  } catch (error) {
+    throw commandFailure(error, name);
+  }
+  if (activate) await activate(execute).catch(() => {});
+}
+
+// A terminal's focus, open and launch, for its entry in apps.mjs. raiseWindow(session, ownerLookup,
+// execute) brings the terminal's window to the front on this platform. A driver without launch(target,
+// argv, execute) can't open a window that runs a command; activate is used after launch.
+export function createControlledTerminal(driver, raiseWindow, activate = null) {
+  const terminal = {
     focus: (session, tools) => focusControlledTerminal(driver, raiseWindow, session, tools),
     open: (session, tools) => openControlledTerminal(driver, session, tools),
   };
+  if (driver.launch) {
+    terminal.launch = ({ target }, argv, tools) => launchInControlledTerminal(driver, activate, target, argv, tools);
+  }
+  return terminal;
 }
 
 // macOS: after the terminal selects the tab, activating the app by its bundle ID brings that tab's window
 // forward. Used as createControlledTerminal's raiseWindow.
 export function createMacAppActivation(bundle) {
-  return (session, ownerLookup, execute) => execute("/usr/bin/open", ["-b", bundle], { timeout: 5000 });
+  return (session, ownerLookup, execute) => activateMacApp(bundle, execute);
+}
+
+// macOS: brings an app forward by its bundle ID.
+export function activateMacApp(bundle, execute) {
+  return execute("/usr/bin/open", ["-b", bundle], { timeout: 5000 });
 }

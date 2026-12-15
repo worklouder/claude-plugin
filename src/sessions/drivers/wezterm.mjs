@@ -1,6 +1,8 @@
 // WezTerm, on macOS and Linux: wezterm cli, which comes with WezTerm, selects a session's pane and
 // opens New Chat. https://wezterm.org/cli/cli/index.html
-import { COMMAND_OPTIONS, START_COMMAND, createControlledTerminal, createMacAppActivation } from "./controlled-terminal.mjs";
+import {
+  COMMAND_OPTIONS, START_COMMAND, activateMacApp, createControlledTerminal, createMacAppActivation,
+} from "./controlled-terminal.mjs";
 import { raiseSessionWindow } from "./linux-window.mjs";
 
 const MAC_BUNDLE = "com.github.wez.wezterm";
@@ -31,8 +33,12 @@ function createWeztermDriver(command) {
       const { stdout } = await cli(target, execute, ["spawn", "--pane-id", target.pane, "--cwd", cwd]);
       await cli(target, execute, ["send-text", "--pane-id", stdout.trim(), "--no-paste", `${START_COMMAND}\r`]);
     },
+    async launch(target, argv, execute) {
+      await cli(target, execute, ["spawn", "--new-window", "--", ...argv]);
+    },
   };
 }
 
-export const WEZTERM_MAC = createControlledTerminal(createWeztermDriver(MAC_COMMAND), createMacAppActivation(MAC_BUNDLE));
+export const WEZTERM_MAC = createControlledTerminal(createWeztermDriver(MAC_COMMAND), createMacAppActivation(MAC_BUNDLE),
+  (execute) => activateMacApp(MAC_BUNDLE, execute));
 export const WEZTERM_LINUX = createControlledTerminal(createWeztermDriver("wezterm"), raiseSessionWindow);

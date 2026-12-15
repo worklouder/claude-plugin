@@ -76,10 +76,11 @@ function pickClient(clients) {
   return clients.find((client) => !client.controlMode) ?? clients[0];
 }
 
-// Selects the pane and its window, and returns the tmux client that now shows it:
-// { pid, tty, controlMode }. That client runs inside the real terminal. When no client shows the
-// pane's tmux session, the chosen client is moved to it. The pane is selected even with no client
-// attached, so the next `tmux attach` lands on it. tty is the session's own TTY ("ttys004" or "pts/7").
+// Selects the pane and its window, and returns { client, session }: the tmux client that now shows
+// it, { pid, tty, controlMode }, and the pane's tmux session. That client runs inside the real
+// terminal. When no client shows the pane's tmux session, the chosen client is moved to it. With no
+// client attached at all, client is null and the pane is still selected, so attaching lands on it.
+// tty is the session's own TTY ("ttys004" or "pts/7").
 export async function selectTmuxPane(tmux, paneId, tty) {
   const pane = parsePane((await tmux(["display-message", "-p", "-t", paneId, PANE_FORMAT])).stdout);
   if (pane.tty !== `/dev/${tty}`) {
@@ -92,11 +93,37 @@ export async function selectTmuxPane(tmux, paneId, tty) {
   const session = showing?.session ?? pane.session;
   await tmux(["select-window", "-t", `${session}:${pane.window}`]);
   await tmux(["select-pane", "-t", paneId]);
-  if (showing) return showing;
-  if (!clients.length) throw new Error("Selected the session's tmux pane, but no terminal is attached to tmux.");
+  if (showing) return { client: showing, session: pane.session };
+  if (!clients.length) return { client: null, session: pane.session };
   const client = pickClient(clients);
   await tmux(["switch-client", "-c", client.tty, "-t", pane.session]);
-  return client;
+  return { client, session: pane.session };
+}
+
+// Parses `tmux show-environment -g`: one NAME=value per line, and -NAME for a variable tmux removes.
+// It holds the environment tmux's server started with, which names the terminal tmux was started from.
+export function parseTmuxEnvironment(stdout) {
+  const environment = {};
+  for (const line of stdout.split("\n")) {
+    const separator = line.indexOf("=");
+    if (line.startsWith("-") || separator < 1) continue;
+    environment[line.slice(0, separator)] = line.slice(separator + 1);
+  }
+  return environment;
+}
+
+// No terminal shows tmux, for example after its window was closed, which detaches tmux but keeps
+// every session in it running. A new window in the terminal tmux was started from attaches to the
+// session, which shows the pane just selected. attachInTerminal({ environment, argv }, tools) opens it.
+async function attachInNewWindow(tmux, attachInTerminal, { command, socket, session }, tools) {
+  const environment = parseTmuxEnvironment((await tmux(["show-environment", "-g"])).stdout);
+  const argv = [command, "-S", socket, "attach-session", "-t", session];
+  try {
+    await attachInTerminal({ environment, argv }, tools);
+  } catch (error) {
+    const name = (await tmux(["display-message", "-p", "-t", session, "#{session_name}"])).stdout.trim();
+    throw new Error(`No terminal shows this tmux session. Run \`tmux attach -t ${name}\` to show it. ${error.message}`, { cause: error });
+  }
 }
 
 // New Chat: a new tmux window right after the session's, in its folder, running claude. new-window
@@ -167,20 +194,23 @@ function checkTarget(session) {
 
 // The tmux app's focus and open on one platform, for apps.mjs.
 // focusClient({ owner, environment, controlMode }, tools) brings forward the terminal a tmux client
-// runs in. findCommand is replaced in tests.
-export function createTmuxDriver(platform, focusClient, findCommand = findTmuxCommand) {
-  async function connect(session, execute) {
-    return connectTmux(await findCommand(platform), session.target, execute);
-  }
+// runs in, and attachInTerminal({ environment, argv }, tools) opens a window running argv in the
+// terminal that environment names. findCommand is replaced in tests.
+export function createTmuxDriver(platform, { focusClient, attachInTerminal }, findCommand = findTmuxCommand) {
   return {
     async focus(session, tools) {
       const { ownerLookup, execute } = tools;
       if (!await isStillRunning(session, ownerLookup)) throw new Error("That Claude Code session has closed.");
       checkTarget(session);
-      const tmux = await connect(session, execute);
-      const client = await selectTmuxPane(tmux, session.target.pane, session.owner.tty).catch((error) => {
+      const command = await findCommand(platform);
+      const tmux = connectTmux(command, session.target, execute);
+      const { client, session: tmuxSession } = await selectTmuxPane(tmux, session.target.pane, session.owner.tty).catch((error) => {
         throw commandFailure(error);
       });
+      if (!client) {
+        await attachInNewWindow(tmux, attachInTerminal, { command, socket: session.target.socket, session: tmuxSession }, tools);
+        return;
+      }
       const owner = await ownerLookup(client.pid);
       const environment = await readClientEnvironment(client.pid, platform, execute);
       // The client may have exited, or its environment may be unreadable: the pane is still selected.
@@ -196,7 +226,7 @@ export function createTmuxDriver(platform, focusClient, findCommand = findTmuxCo
         throw new Error("Select an active Claude Code session first.");
       }
       checkTarget(session);
-      const tmux = await connect(session, execute);
+      const tmux = connectTmux(await findCommand(platform), session.target, execute);
       await openTmuxWindow(tmux, session.target.pane, session.cwd).catch((error) => {
         throw commandFailure(error);
       });

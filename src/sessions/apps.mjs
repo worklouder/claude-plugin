@@ -7,7 +7,9 @@
 //   layer                        the device layer setup offers for it: "cli" or "desktop"
 //   firstEvent                   the hook event that opens first-run setup for it
 //   platforms                    the driver (drivers/) that reaches the app on each operating system:
-//                                { darwin?, linux? }, each { focus(session, tools), open(session, tools) }.
+//                                { darwin?, linux? }, each { focus(session, tools), open(session, tools) },
+//                                and launch({ app, target }, argv, tools) where the app can open a
+//                                window that runs a command (used to attach to tmux).
 //                                tools is { name, ownerLookup, execute }. An app without the current
 //                                platform shows lights only there.
 //   describeSelection(session)   what the key reports after focus
@@ -84,13 +86,41 @@ export function createTmuxClientFocus(platform) {
   };
 }
 
+// The terminal a window that attaches to tmux opens in: the one tmux was started from, which tmux's
+// own environment names the way a hook's does, when the plugin can open a window in it there. macOS
+// otherwise uses Terminal, which every Mac has; Linux has no such default.
+function findLauncher(environment, platform) {
+  const { app, target } = detectTerminalApp(environment, { platform, windows: false });
+  const actions = findSessionActions({ app }, platform);
+  if (app !== "tmux" && actions?.launch) return { name: actions.name, launch: actions.launch, app, target };
+  if (platform !== "darwin") return null;
+  return { name: APPS.terminal.name, launch: APPS.terminal.platforms.darwin.launch, app: "terminal", target: undefined };
+}
+
+// Opens a window that runs argv, for example `tmux attach-session`, when no terminal shows tmux.
+export function createTmuxAttach(platform) {
+  return async ({ environment, argv }, tools) => {
+    const launcher = findLauncher(environment, platform);
+    if (!launcher) throw new Error("The plugin can't open a window in the terminal tmux was started from.");
+    const { name, launch, app, target } = launcher;
+    await launch({ app, target }, argv, { ...tools, name });
+  };
+}
+
+function createTmuxApp(platform) {
+  return createTmuxDriver(platform, {
+    focusClient: createTmuxClientFocus(platform),
+    attachInTerminal: createTmuxAttach(platform),
+  });
+}
+
 const tmuxApp = {
   name: "tmux",
   layer: "cli",
   firstEvent: "SessionStart",
   platforms: {
-    darwin: createTmuxDriver("darwin", createTmuxClientFocus("darwin")),
-    linux: createTmuxDriver("linux", createTmuxClientFocus("linux")),
+    darwin: createTmuxApp("darwin"),
+    linux: createTmuxApp("linux"),
   },
   describeSelection: (session) => `Selected ${session.owner.tty} in tmux.`,
   describePlace: (slot) => slot.tty,
