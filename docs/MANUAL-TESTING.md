@@ -29,6 +29,8 @@ Agent Key's session, state and app, the last key action, and which layers are ad
 | T10 | Open sessions in Terminal, iTerm2 and Ghostty at once, including an iTerm2 split pane and a second Ghostty tab | Agent Keys and the joystick switch between all of them. New Chat opens in the selected session's app. |
 | T11 | Start `claude` in two tmux windows, detach the client and attach it to another tmux session from a second tab, then press each Agent Key and New Chat | The pane is selected, the client is switched to the session when none showed it, and the client's tab comes forward. New Chat opens a tmux window next to the session's running `claude`. |
 | T12 | Start `claude` in tmux, close the terminal window that runs tmux (tmux detaches and keeps the session), then press the session's Agent Key | The pane is selected and a new window opens in the terminal tmux was started from (Terminal on macOS for one the plugin can't open windows in), attached to the session. |
+| T13 | Ask Claude to run a subagent in the background that needs permission, such as one that runs `ls`, and let the main turn finish | The key stays blue while the subagent works after the main turn ends, turns amber at the subagent's permission prompt, and goes back to blue after approving. |
+| T14 | With a session open on the previous release, update the plugin, restart that session, and send a prompt | The keys keep lighting, and the helper's `pid` in the data folder's `runtime.json` has changed: the older helper was replaced. |
 
 ## Linux
 
@@ -42,7 +44,8 @@ Run T1 to T4, T6, T8 and T9 above in any Linux terminal, then these. Use a deskt
 | L4 | In kitty, WezTerm, Konsole or Ghostty, open two tabs with `claude`, then press each Agent Key and New Chat | The exact tab comes forward and the window is raised. New Chat opens a tab in the same window and folder running `claude`. |
 | L5 | On GNOME Wayland, disable Window Calls and start a new session | Status shows the session as `(lights only)`. |
 | L6 | Start `claude` in two tmux windows, detach one client and attach it to another tmux session, then press each Agent Key and New Chat | The pane is selected and its terminal comes forward; a client is switched to the session when none showed it. New Chat opens a tmux window running `claude`. In kitty, WezTerm, Konsole or Ghostty, the client's tab is selected too. |
-| L7 | With no Node.js 22.4 or later on PATH, delete the data folder's `runtime` and run `/worklouder:status` | It reports the download, then the `linux-x64` (or `linux-arm64`) Node.js is installed and used. |
+| L7 | In kitty or WezTerm, start `claude` in tmux, close that terminal window, then press the session's Agent Key. Repeat in Konsole or Ghostty | kitty and WezTerm: a new window opens attached to the session. Konsole and Ghostty: the pane is selected, and the key reports the `tmux attach` command to run. |
+| L8 | With no Node.js 22.4 or later on PATH, delete the data folder's `runtime` and run `/worklouder:status` | It reports the download, then the `linux-x64` (or `linux-arm64`) Node.js is installed and used. |
 
 ## Claude Desktop
 

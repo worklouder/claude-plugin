@@ -2,6 +2,21 @@
 
 All notable changes to this plugin. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-15
+
+### Features
+
+- **sessions:** reattach a detached tmux session in a new terminal window (#16)
+- **helper:** replace a helper left running from an older plugin version
+
+### Fixes
+
+- **sessions:** light the parent session's key while its subagents run, and turn it amber when one waits on a permission prompt (#7)
+
+### Contributors
+
+- Thanks to @th0mi for lighting a session's key while its subagents run (#7).
+
 ## [1.4.0] - 2026-12-14
 
 ### Features
