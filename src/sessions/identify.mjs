@@ -2,7 +2,7 @@
 // a terminal tab (found by its TTY) or Claude Desktop (found by its local_ session ID).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { EVENT_STATES } from "./events.mjs";
+import { AGENT_EVENT_STATES, EVENT_STATES } from "./events.mjs";
 import { readLinuxOwner } from "./linux-processes.mjs";
 import { detectGhosttyGtk } from "./drivers/ghostty-gtk.mjs";
 import { detectKitty } from "./drivers/kitty.mjs";
@@ -14,6 +14,7 @@ const run = promisify(execFile);
 // macOS names pseudo-terminals ttys007, Linux names them pts/7.
 export const TTY = /^(?:ttys[0-9]+|pts\/[0-9]+)$/;
 export const SESSION_ID = /^[\w-]{1,128}$/;
+export const AGENT_ID = /^[\w-]{1,128}$/;
 // Claude Desktop names each Code session local_<uuid> and passes it to hooks as CLAUDE_CODE_HOST_SESSION_ID.
 const DESKTOP_ID = /^local_[A-Za-z0-9-]{1,64}$/;
 const TERMINALS = new Map([
@@ -119,17 +120,45 @@ export function detectTerminalApp(env, host) {
   return { app: TERMINALS.get(env.TERM_PROGRAM) ?? null };
 }
 
-// Events the plugin ignores: cloud sessions, subagents, and background jobs.
+// Events the plugin ignores: cloud sessions and background jobs.
 function isIgnored(raw, env) {
   if (env.CLAUDE_CODE_REMOTE === "true") return true;
-  if (raw?.agent_id) return true;
   // Background sessions have a TTY but no terminal tab. Claude Code removes CLAUDE_CODE_SESSION_KIND
   // from the hook environment, so the job directory identifies them instead.
   return Boolean(env.CLAUDE_JOB_DIR);
 }
 
+// The subagent an event comes from, or undefined for the main thread. A null or empty agent_id
+// means the main thread, the same as none.
+function readAgentId(raw) {
+  const agent = raw?.agent_id;
+  if (agent === undefined || agent === null || agent === "") return undefined;
+  return agent;
+}
+
+function isValidAgentId(agent) {
+  return typeof agent === "string" && AGENT_ID.test(agent);
+}
+
+// Whether the event is one the plugin tracks, for the main thread or for a subagent.
+function isTrackedEvent(event, agent) {
+  if (agent === undefined) return EVENT_STATES.has(event);
+  return isValidAgentId(agent) && AGENT_EVENT_STATES.has(event);
+}
+
+// Whether sending `update` may start a helper when none runs. Ending a session never does: with no
+// helper there's nothing to end. Neither does a subagent's stop: a helper that doesn't know the session
+// ignores it, and an internal agent sends one after most turns.
+export function mayStartHelper(update) {
+  if (update.event === "SessionEnd") return false;
+  if (update.agent === undefined) return true;
+  return Boolean(AGENT_EVENT_STATES.get(update.event));
+}
+
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
-//   { id, event, at, owner, cwd, app, desktopId?, target? }
+//   { id, event, at, owner, cwd, app, desktopId?, target?, agent?, notification? }
+// agent is set for a subagent's event; the session is its parent's. notification is set on a
+// UserPromptSubmit that Claude Code sent for a subagent, not one the user typed.
 // app is a key of APPS (apps.mjs), or null for a session that shows lights only. kitty and WezTerm
 // and tmux (macOS and Linux), and Konsole and Ghostty on Linux, come with target: where the session is in them.
 // host.windows says whether the session's desktop can raise windows (Linux only).
@@ -137,8 +166,25 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now(), host =
   if (!owner || isIgnored(raw, env)) return null;
   const { session_id: id, hook_event_name: event } = raw ?? {};
   if (typeof id !== "string" || !SESSION_ID.test(id)) return null;
-  if (!EVENT_STATES.has(event)) return null;
+  const agent = readAgentId(raw);
+  if (!isTrackedEvent(event, agent)) return null;
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
+  const update = describeSession(raw, owner, env, host, { id, event, at });
+  if (update && agent !== undefined) update.agent = agent;
+  if (update && event === "UserPromptSubmit" && isNotificationPrompt(raw.prompt)) update.notification = true;
+  return update;
+}
+
+// Claude Code passes a subagent's hand-back (<agent-message …>) and a finished task's notice
+// (<task-notification>) to the main thread as a prompt, though nobody typed it. Only this yes or no
+// leaves the hook, never the prompt's text.
+const NOTIFICATION_PROMPT = /^\s*<(?:agent-message|task-notification)[\s>]/;
+
+function isNotificationPrompt(prompt) {
+  return typeof prompt === "string" && NOTIFICATION_PROMPT.test(prompt);
+}
+
+function describeSession(raw, owner, env, host, { id, event, at }) {
   let cwd = null;
   if (typeof raw.cwd === "string" && raw.cwd.startsWith("/")) cwd = raw.cwd;
 

@@ -11,7 +11,7 @@ Three kinds of process run the same entry point, `src/main.mjs`, through `script
 |---|---|---|---|
 | **Hook** | Claude Code, on every event in `hooks/hooks.json` | One event, then exits | `src/hook/` |
 | **Command** | You, or a skill: `/worklouder:setup`, `/worklouder:status`, `scripts/worklouder …` | One command, then exits | `src/cli/` |
-| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, or until `port.json` names another port | `src/helper/` |
+| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, until `port.json` names another port, or until a hook from a newer plugin version replaces it | `src/helper/` |
 
 Hooks and commands only report and ask. The helper keeps all state, talks to Input, and acts on key
 presses. There is never more than one helper.
@@ -123,6 +123,7 @@ src/
     private-files.mjs       reading and writing files only this user can read
     helper-port.mjs         the helper's port: the default, or the user's choice in port.json
     helper-connection.mjs   callHelper and stopHelper (hooks and commands) and listen (helper)
+    plugin-version.mjs      this code's plugin version, to replace a helper from an older one
 
 resources/
   claude-cli-layer.json     the Claude-CLI device layer
@@ -139,10 +140,33 @@ resources/
 3. `sessions/identify.mjs` decides whether the event is tracked, and where the session runs: a
    terminal app (from `TERM_PROGRAM`; on Linux, `linuxWindowOnly` when the desktop can raise windows) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
    `CLAUDE_CODE_HOST_SESSION_ID`).
-4. `callHelper("event")` sends it to the helper, starting the helper first if needed.
-5. The helper's `Sessions.receive()` updates the session, and the lights redraw.
+4. `callHelper("event")` sends it to the helper, starting the helper first if needed. If the running
+   helper reports an older plugin version than the hook's own, or none, the hook stops it and starts a new
+   one first (see [Plugin updates](#plugin-updates)).
+5. The helper's `Sessions.receive()` updates the session, and the lights redraw. A subagent's event
+   updates only its parent session's list of live subagents: while any runs the key stays blue, or amber
+   when one waits on a prompt, unless the session itself is waiting or failed.
 6. If this is the session's first event and first-run setup hasn't been shown for its layer type, the
    helper's answer carries a setup URL, and the hook opens it in the browser.
+
+## Plugin updates
+
+Hooks run the updated code as soon as Claude Code loads the new plugin version, but a running helper keeps
+the code it started with, and with sessions open it doesn't stop on its own. An old helper would misread
+what newer hooks send: before subagent events existed, it would have applied a subagent's `Stop` to the
+parent session. So `ping` answers with the helper's plugin version (from `.claude-plugin/plugin.json`), and
+`callHelper()` stops a helper older than its own code and starts a new one
+(`shared/plugin-version.mjs`, `shared/helper-connection.mjs`).
+
+- **Only older helpers are replaced.** Sessions started before an update may keep running the old
+  version's hooks. They keep using the newer helper, which must accept what older hooks send. If either
+  version replaced the other's helper, the two would take turns and every event would lose the session list.
+- **Replacing a helper forgets its sessions.** Each comes back with its next event, as after a crash.
+  A Claude Desktop session that stopped meanwhile has no process to send one; it takes a key again on its
+  next prompt.
+- **A helper from before versions were reported** sends none, which counts as older.
+- **Working from the repo:** the version doesn't change with each edit, so stop the helper after a change
+  yourself, as before.
 
 ## One key press, step by step
 
@@ -201,6 +225,38 @@ built on these, so check them again after a major app update.
   keyboard way to move between a prompt's options, so the encoder keeps Up/Down and Enter.
 - **Declining a permission prompt sends no hook event,** so the key stays amber until the next event.
 
+## How subagents behave
+
+Found by logging hook events in Claude Code 2.1.332 and by watching the helper's status while subagents
+ran and were stopped. Subagent handling in `sessions/sessions.mjs` is built on these, so check them again
+after a major Claude Code update.
+
+- **Subagents run in the background by default.** The main turn ends with Stop a second or two after the
+  Agent tool starts one, while the subagent keeps working. This is why a session's key follows its
+  subagents and not only its own events.
+- **A subagent's events carry the parent's `session_id` plus its own `agent_id`.** SubagentStart arrives
+  as the subagent starts, then its PostToolUse events, all from the parent's process.
+- **SubagentStop ends a turn, not the subagent.** A subagent sends it when it hands back to the main
+  thread, even while a shell or monitor it started keeps running and may wake it again. A later event from
+  the same subagent counts as working again: only events older than the stop are refused.
+- **Stopping a subagent mid-work sends nothing.** Pressing Esc, or `x` in the agent list, sends no
+  SubagentStop. The key stays blue until `AGENT_STALE_MS` (15 minutes) after the subagent's last tool
+  finished; this was measured to the second. Stopping a subagent that has already handed back sends nothing
+  either, which is harmless.
+- **Esc at an idle main prompt doesn't touch background subagents.**
+- **An internal agent sends SubagentStop after most turns,** with an empty `agent_type` and no SubagentStart
+  before it, probably the one that suggests the next prompt. It only adds an entry to the session's
+  stopped subagents.
+- **A subagent reporting back fires UserPromptSubmit on the main thread,** though nobody typed, after the
+  subagent's own SubagentStop. The prompt starts with `<agent-message from="<agent id>">` when a subagent
+  hands back and with `<task-notification>` when a fork finishes. The hook checks only that start and
+  sends `notification: true`, never the text (`sessions/identify.mjs`). Such a prompt sets the session
+  working, but doesn't select its key or demote its waiting subagents.
+- **A session reads its plugin's hooks when it starts.** A session started before SubagentStart and
+  SubagentStop were in `hooks/hooks.json` still sends its subagents' tool events when the plugin runs from
+  a working copy, but never their stops, so each subagent holds the key blue for `AGENT_STALE_MS`. Start a
+  new session after changing `hooks/hooks.json`.
+
 ## Assumptions that can break
 
 Each of these is outside the plugin's control. If one changes, this is what happens.
@@ -222,4 +278,6 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Claude Desktop keeps sessions in `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_….json` with `isArchived` | `sessions/desktop-sessions.mjs` | Archived or deleted desktop sessions keep their keys until the helper restarts. |
 | Claude Desktop writes `isArchived` within 2 s of SessionEnd | `sessions/sessions.mjs` (`ARCHIVE_DELAY`) | No harm: the next check, 5 s later, sees it. |
 | Claude Desktop's keyboard shortcuts (Cmd+Enter, Cmd+Shift+I, Cmd+Shift+D, Cmd+D) | `resources/claude-desktop-layer.json` | Those keys on the Claude-Desktop layer stop working. |
+| Claude Code's notification prompts start with `<agent-message` or `<task-notification` | `sessions/identify.mjs` | A subagent reporting back selects its session's key and clears its waiting subagents' amber. |
+| A subagent stopped mid-work sends no SubagentStop, and its working events come within 15 minutes of each other | `sessions/sessions.mjs` (`AGENT_STALE_MS`) | A stopped subagent keeps its session's key blue for up to 15 minutes; a subagent quiet for longer drops off the key while it still works. |
 | Input reports a release and then a click for one press | `helper/keys.mjs` | A key could act twice, or not at all. |

@@ -5,7 +5,8 @@
 //   device     choose which device the plugin uses            from scripts/worklouder device <id>
 //   add-layer  add the Claude-CLI layer                       from scripts/worklouder add-layer
 //   setup-url  a setup page URL                               from /worklouder:setup and onboard
-//   stop       shut the helper down                           from scripts/worklouder port
+//   stop       shut the helper down                           from scripts/worklouder port, and
+//                                                             callHelper replacing an older helper
 // ("ping" is answered by helper-connection.mjs itself.)
 import { appOf } from "../sessions/apps.mjs";
 

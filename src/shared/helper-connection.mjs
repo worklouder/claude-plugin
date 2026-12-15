@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { helperAddress, isValidPort } from "./helper-port.mjs";
 import { defaultPort, host, runtimeFile } from "./locations.mjs";
+import { isOlderVersion, readPluginVersion } from "./plugin-version.mjs";
 import { prepareDirectory, readPrivate, writePrivate } from "./private-files.mjs";
 
 const MAX_MESSAGE_SIZE = 32768;
@@ -17,6 +18,11 @@ const RETRY_EVERY = 40;
 const CONNECT_TIMEOUT = 300;
 const STOP_REQUEST_TIMEOUT = 800;
 const STOP_TIMEOUT = 2000;
+// How long a hook or command waits for an older helper to stop before using it anyway. Short enough that
+// an old helper that won't stop still gets the hook's event within its 3 s timeout (hooks/hooks.json).
+// A replacement that succeeds then gives the new helper the full startup time, which can take a slow
+// start past 3 s; the hook is then stopped and that one event is lost, once per update.
+const REPLACE_STOP_TIMEOUT = 1000;
 
 async function readBody(stream) {
   const parts = [];
@@ -67,20 +73,49 @@ function isValidRuntime(runtime) {
   return Number.isSafeInteger(runtime.pid) && runtime.pid > 1;
 }
 
-// True when the helper answers the ping on its port with its own token and pid.
-async function answers(helper) {
+// The helper's answer to ping, { pid, version }, or null when it doesn't answer as `helper`: on its
+// port, with its own token and pid.
+async function ping(helper) {
   const health = await request(helper.port, helper.token, "ping", null, PING_TIMEOUT).catch(() => null);
-  return health?.pid === helper.pid;
+  if (health?.pid !== helper.pid) return null;
+  return health;
 }
 
-// Returns { pid, token, port } for the helper in runtime.json if it answers on `port`, or null.
+async function answers(helper) {
+  return Boolean(await ping(helper));
+}
+
+// Returns { pid, token, port, version? } for the helper in runtime.json if it answers on `port`, or null.
 // The ping must return the pid in runtime.json, so a file left behind by a helper that died doesn't count.
+// version is the plugin version the helper runs, or null when it couldn't read it; helpers from before it
+// was reported send no version field, and then the result has none either.
 async function findRunningHelper(port) {
   const runtime = await readPrivate(runtimeFile);
   if (!isValidRuntime(runtime)) return null;
   const helper = { pid: runtime.pid, token: runtime.token, port };
-  if (!await answers(helper)) return null;
+  const health = await ping(helper);
+  if (!health) return null;
+  if (health.version !== undefined) helper.version = health.version;
   return helper;
+}
+
+// After a plugin update, hooks run the new code at once while the helper keeps running the old code
+// until it stops, which it doesn't while any session is open. A helper older than this code is replaced,
+// so it never misreads what newer hooks send. A newer helper is kept: sessions started before the update
+// still run the old hooks, and two versions replacing each other's helper would lose every session's
+// state on each event.
+async function isOutdated(helper) {
+  return isOlderVersion(helper.version, await readPluginVersion());
+}
+
+// True when the helper stopped in time.
+async function tryToStop(helper) {
+  try {
+    await stopHelper(helper, { timeout: REPLACE_STOP_TIMEOUT });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // The running helper, wherever it listens, or null. runtime.json records the port the helper bound,
@@ -145,10 +180,23 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
   await prepareDirectory();
   const address = await helperAddress();
   const { port } = address;
-  const deadline = Date.now() + startup;
+  let deadline = Date.now() + startup;
   let child = null;
+  let replaced = false;
   do {
     const helper = await findRunningHelper(port);
+    // Only a call that may start a helper replaces one: otherwise the keys would go dark until each
+    // session's next event, and an older helper still handles what it's sent.
+    if (helper && start && !replaced && await isOutdated(helper)) {
+      replaced = true;
+      // An old helper that doesn't stop, for example one stuck on a device write, still gets this
+      // command, so the event isn't lost.
+      if (!await tryToStop(helper)) return request(port, helper.token, command, data, timeout);
+      // Replacing it forgets the sessions it knew; each comes back with its next event. Starting the
+      // new helper gets the whole startup time.
+      deadline = Date.now() + startup;
+      continue;
+    }
     // Sent once, outside the retry loop: a command may have taken effect even if its answer was lost.
     if (helper) return request(port, helper.token, command, data, timeout);
     if (!start) return null;
@@ -185,9 +233,9 @@ async function askToStop(helper) {
 
 // Stops `helper`, a value from runningHelper(). It waits for that helper to stop answering, not for
 // the port to go quiet, because a hook may already have started a new helper on the same port.
-export async function stopHelper(helper) {
+export async function stopHelper(helper, { timeout = STOP_TIMEOUT } = {}) {
   await askToStop(helper);
-  const deadline = Date.now() + STOP_TIMEOUT;
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (!await answers(helper)) return;
     await delay(RETRY_EVERY);
@@ -202,6 +250,7 @@ export async function listen(address, handleCommand, handleWebRequest) {
   await prepareDirectory();
   const { port, origin } = address;
   const token = randomBytes(32).toString("hex");
+  const version = await readPluginVersion();
 
   async function handleWeb(req, res) {
     try {
@@ -222,7 +271,7 @@ export async function listen(address, handleCommand, handleWebRequest) {
     try {
       const { command, data } = await readBody(req);
       let value;
-      if (command === "ping") value = { pid: process.pid };
+      if (command === "ping") value = { pid: process.pid, version };
       else value = await handleCommand(command, data);
       sendJson(res, 200, value);
     } catch (error) {

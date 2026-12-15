@@ -45,3 +45,20 @@ test("other events and finished first-run setups carry no URL", async () => {
   assert.deepEqual(await handleCommand("event", { event: "SessionStart", app: "terminal" }), { setupUrl: null });
   assert.deepEqual(requested, [{ automatic: true, kind: "cli" }]);
 });
+
+test("subagent events reach Sessions and never carry a setup URL", async () => {
+  const received = [];
+  const handleCommand = createCommands({
+    sessions: { receive: (data) => received.push(data) > 0 },
+    device: {},
+    lights: { refresh: () => {} },
+    layers: {},
+    setupServer: { createUrl: () => ({ url: "setup-cli" }) },
+    status: () => ({}),
+    onActivity: () => {},
+    isStopped: () => false,
+  });
+  const agent = { event: "SubagentStart", app: "ghostty", agent: "a1" };
+  assert.deepEqual(await handleCommand("event", agent), { setupUrl: null });
+  assert.deepEqual(received, [agent]);
+});
