@@ -392,3 +392,13 @@ test("callHelper uses an older helper that doesn't stop, so the event isn't lost
   assert.ok(Date.now() - started < 2500);
   assert.equal(child.exitCode, null);
 });
+
+test("a call that may not start a helper leaves an older one running and uses it", async (t) => {
+  // It answers every command but stop with whether it was asked to stop.
+  const { child, port } = await startFakeHelper(t, "b".repeat(64),
+    'if (command === "stop") globalThis.askedToStop = true; res.end(JSON.stringify({ askedToStop: Boolean(globalThis.askedToStop) }));');
+  t.after(() => local.resetPort());
+  await local.savePort(port);
+  assert.deepEqual(await local.callHelper("event", {}, { startup: 1100, timeout: 450, start: false }), { askedToStop: false });
+  assert.equal(child.exitCode, null);
+});

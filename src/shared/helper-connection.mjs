@@ -18,8 +18,10 @@ const RETRY_EVERY = 40;
 const CONNECT_TIMEOUT = 300;
 const STOP_REQUEST_TIMEOUT = 800;
 const STOP_TIMEOUT = 2000;
-// How long a hook or command waits for an older helper to stop before using it anyway. Short enough
-// that the stop, the fallback request and the pings fit in a hook's 3 s timeout (hooks/hooks.json).
+// How long a hook or command waits for an older helper to stop before using it anyway. Short enough that
+// an old helper that won't stop still gets the hook's event within its 3 s timeout (hooks/hooks.json).
+// A replacement that succeeds then gives the new helper the full startup time, which can take a slow
+// start past 3 s; the hook is then stopped and that one event is lost, once per update.
 const REPLACE_STOP_TIMEOUT = 1000;
 
 async function readBody(stream) {
@@ -183,7 +185,9 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
   let replaced = false;
   do {
     const helper = await findRunningHelper(port);
-    if (helper && !replaced && await isOutdated(helper)) {
+    // Only a call that may start a helper replaces one: otherwise the keys would go dark until each
+    // session's next event, and an older helper still handles what it's sent.
+    if (helper && start && !replaced && await isOutdated(helper)) {
       replaced = true;
       // An old helper that doesn't stop, for example one stuck on a device write, still gets this
       // command, so the event isn't lost.
