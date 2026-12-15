@@ -82,14 +82,15 @@ async function answers(helper) {
 
 // Returns { pid, token, port, version? } for the helper in runtime.json if it answers on `port`, or null.
 // The ping must return the pid in runtime.json, so a file left behind by a helper that died doesn't count.
-// version is the plugin version the helper runs; helpers from before it was reported send none.
+// version is the plugin version the helper runs, or null when it couldn't read it; helpers from before it
+// was reported send no version field, and then the result has none either.
 async function findRunningHelper(port) {
   const runtime = await readPrivate(runtimeFile);
   if (!isValidRuntime(runtime)) return null;
   const helper = { pid: runtime.pid, token: runtime.token, port };
   const health = await ping(helper);
   if (!health) return null;
-  if (typeof health.version === "string") helper.version = health.version;
+  if (health.version !== undefined) helper.version = health.version;
   return helper;
 }
 

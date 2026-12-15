@@ -361,6 +361,16 @@ test("callHelper replaces a helper from an older plugin version", async (t) => {
   assert.equal(helper.version, await readPluginVersion());
 });
 
+test("callHelper keeps a helper that couldn't read its own version", async (t) => {
+  const { child, port } = await startFakeHelper(t, "f".repeat(64),
+    'res.end(JSON.stringify({ answeredBy: "unknown version" }));', null);
+  t.after(() => local.resetPort());
+  await local.savePort(port);
+  assert.deepEqual(await local.callHelper("status", null, { startup: 1000, timeout: 1000 }),
+    { answeredBy: "unknown version" });
+  assert.equal(child.exitCode, null);
+});
+
 test("callHelper keeps a helper from a newer plugin version", async (t) => {
   const { child, port } = await startFakeHelper(t, "e".repeat(64),
     'res.end(JSON.stringify({ answeredBy: "newer" }));', "999.0.0");

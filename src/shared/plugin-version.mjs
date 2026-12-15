@@ -20,13 +20,17 @@ function parseVersion(version) {
   return match.slice(1).map(Number);
 }
 
-// True when `other` is older than `own`. A helper from before versions were reported sends none, which
-// counts as older. Nothing counts as older when `own` itself is unknown.
+// True when `other` is older than `own`. A helper from before versions were reported sends no version
+// field (undefined), which counts as older. A helper that couldn't read its own version sends null, and
+// that counts as not older, like any version that doesn't parse: replacing it would start another helper
+// that may fail the same way, and each replacement forgets every session. Nothing counts as older when
+// `own` itself is unknown.
 export function isOlderVersion(other, own) {
   const ownParts = parseVersion(own);
   if (!ownParts) return false;
+  if (other === undefined) return true;
   const otherParts = parseVersion(other);
-  if (!otherParts) return true;
+  if (!otherParts) return false;
   for (let index = 0; index < ownParts.length; index += 1) {
     if (otherParts[index] !== ownParts[index]) return otherParts[index] < ownParts[index];
   }
