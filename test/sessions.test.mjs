@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopSessionState } from "../src/sessions/desktop-sessions.mjs";
-import { chooseHelperCommand, hookEvent, parseOwner } from "../src/sessions/identify.mjs";
+import { hookEvent, parseOwner } from "../src/sessions/identify.mjs";
 import { focusSession, newSession } from "../src/sessions/open-session.mjs";
 import { AGENT_STALE_MS, Sessions } from "../src/sessions/sessions.mjs";
 
@@ -142,13 +142,6 @@ test("a session first seen through a subagent event keeps no subagent directory"
   assert.equal(session.app, "terminal");
   sessions.receive(event("Stop", "session-1", owner, 110));
   assert.equal(sessions.items.get("session-1").cwd, "/private/tmp/project");
-});
-
-test("subagent updates use their own helper command so an old helper rejects them", () => {
-  assert.equal(chooseHelperCommand(event("UserPromptSubmit")), "event");
-  assert.equal(chooseHelperCommand(event("SessionEnd")), "event");
-  assert.equal(chooseHelperCommand(agentEvent("PostToolUse", "a1", 100)), "agent-event");
-  assert.equal(chooseHelperCommand(agentEvent("SubagentStop", "a1", 100)), "agent-event");
 });
 
 test("receive() validates subagent input itself", () => {

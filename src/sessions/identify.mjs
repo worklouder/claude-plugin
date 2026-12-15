@@ -146,13 +146,6 @@ function isTrackedEvent(event, agent) {
   return isValidAgentId(agent) && AGENT_EVENT_STATES.has(event);
 }
 
-// Subagent updates carry `agent`. A helper left running from an older plugin version ignores that field
-// and would apply them to the parent session, so they go under a command name such a helper rejects.
-export function chooseHelperCommand(update) {
-  if (update?.agent === undefined) return "event";
-  return "agent-event";
-}
-
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
 //   { id, event, at, owner, cwd, app, desktopId?, target?, agent? }
 // agent is set for a subagent's event; the session is its parent's.

@@ -185,9 +185,9 @@ test("stopHelper leaves alone a process that does not answer as our helper", asy
   assert.deepEqual(commands, ["ping"]);
 });
 
-// Starts a stand-in helper that answers ping with its pid. `onStop` is the JavaScript run for any
-// other command, with `res` in scope. Returns the child process and its port.
-async function startFakeHelper(t, token, onStop) {
+// Starts a stand-in helper that answers ping with its pid, and with `version` when given. `onStop` is the
+// JavaScript run for any other command, with `res` in scope. Returns the child process and its port.
+async function startFakeHelper(t, token, onStop, version) {
   const script = `
     const http = require("node:http");
     const server = http.createServer((req, res) => {
@@ -196,7 +196,7 @@ async function startFakeHelper(t, token, onStop) {
       req.on("end", () => {
         const { command } = JSON.parse(body);
         res.setHeader("Content-Type", "application/json");
-        if (command === "ping") return res.end(JSON.stringify({ pid: process.pid }));
+        if (command === "ping") return res.end(JSON.stringify({ pid: process.pid, version: ${JSON.stringify(version)} }));
         ${onStop}
       });
     });
@@ -339,4 +339,33 @@ test("a helper stops by itself once port.json names another port", async (t) => 
   const deadline = Date.now() + 8000;
   while (await acceptsConnections(first) && Date.now() < deadline) await delay(100);
   assert.equal(await acceptsConnections(first), false);
+});
+
+test("callHelper replaces a helper from an older plugin version", async (t) => {
+  // A helper from before versions were reported, which also predates the stop command.
+  const { child, port } = await startFakeHelper(t, "d".repeat(64),
+    'res.writeHead(400).end(JSON.stringify({ error: "Unknown Work Louder command." }));');
+  t.after(async () => {
+    const helper = await local.runningHelper();
+    if (helper) await local.stopHelper(helper);
+    await local.resetPort();
+  });
+  await local.savePort(port);
+  const exited = once(child, "exit");
+  const status = await local.callHelper("status", null, { startup: 3000, timeout: 1000 });
+  await exited;
+  assert.equal(status.port, port);
+  const helper = await local.runningHelper();
+  assert.notEqual(helper.pid, child.pid);
+  const { readPluginVersion } = await import("../src/shared/plugin-version.mjs");
+  assert.equal(helper.version, await readPluginVersion());
+});
+
+test("callHelper keeps a helper from a newer plugin version", async (t) => {
+  const { child, port } = await startFakeHelper(t, "e".repeat(64),
+    'res.end(JSON.stringify({ answeredBy: "newer" }));', "999.0.0");
+  t.after(() => local.resetPort());
+  await local.savePort(port);
+  assert.deepEqual(await local.callHelper("status", null, { startup: 1000, timeout: 1000 }), { answeredBy: "newer" });
+  assert.equal(child.exitCode, null);
 });

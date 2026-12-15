@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { openBrowser } from "../cli/open-setup.mjs";
 import { callHelper } from "../shared/helper-connection.mjs";
-import { chooseHelperCommand, hookEvent, readOwner } from "../sessions/identify.mjs";
+import { hookEvent, readOwner } from "../sessions/identify.mjs";
 import { canRaiseWindows } from "../sessions/drivers/linux-window.mjs";
 
 const MAX_INPUT = 4 * 1024 * 1024;
@@ -46,7 +46,7 @@ export async function runHook() {
     if (!event) return;
     // Ending a session never starts a helper: with none running there's nothing to end.
     const start = event.event !== "SessionEnd";
-    const reply = await callHelper(chooseHelperCommand(event), event, { startup: 1100, timeout: 450, start });
+    const reply = await callHelper("event", event, { startup: 1100, timeout: 450, start });
     // The helper sends a setup URL when this is the session's first event and first-run setup
     // hasn't been shown yet for its layer type.
     if (reply?.setupUrl) await openBrowser(reply.setupUrl);

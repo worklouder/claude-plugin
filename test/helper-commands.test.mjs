@@ -46,7 +46,7 @@ test("other events and finished first-run setups carry no URL", async () => {
   assert.deepEqual(requested, [{ automatic: true, kind: "cli" }]);
 });
 
-test("subagent updates only go through agent-event, and parent updates only through event", async () => {
+test("subagent events reach Sessions and never carry a setup URL", async () => {
   const received = [];
   const handleCommand = createCommands({
     sessions: { receive: (data) => received.push(data) > 0 },
@@ -58,12 +58,7 @@ test("subagent updates only go through agent-event, and parent updates only thro
     onActivity: () => {},
     isStopped: () => false,
   });
-  const parent = { event: "SessionStart", app: "ghostty" };
   const agent = { event: "SubagentStart", app: "ghostty", agent: "a1" };
   assert.deepEqual(await handleCommand("event", agent), { setupUrl: null });
-  assert.deepEqual(await handleCommand("agent-event", parent), {});
-  assert.deepEqual(received, []);
-  assert.deepEqual(await handleCommand("agent-event", agent), {});
-  assert.deepEqual(await handleCommand("event", parent), { setupUrl: "setup-cli" });
-  assert.deepEqual(received, [agent, parent]);
+  assert.deepEqual(received, [agent]);
 });

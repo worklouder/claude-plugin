@@ -11,7 +11,7 @@ Three kinds of process run the same entry point, `src/main.mjs`, through `script
 |---|---|---|---|
 | **Hook** | Claude Code, on every event in `hooks/hooks.json` | One event, then exits | `src/hook/` |
 | **Command** | You, or a skill: `/worklouder:setup`, `/worklouder:status`, `scripts/worklouder …` | One command, then exits | `src/cli/` |
-| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, or until `port.json` names another port | `src/helper/` |
+| **Helper** | The first hook or command that finds no helper running | Until idle for 90 s, until `port.json` names another port, or until a hook from a newer plugin version replaces it | `src/helper/` |
 
 Hooks and commands only report and ask. The helper keeps all state, talks to Input, and acts on key
 presses. There is never more than one helper.
@@ -123,6 +123,7 @@ src/
     private-files.mjs       reading and writing files only this user can read
     helper-port.mjs         the helper's port: the default, or the user's choice in port.json
     helper-connection.mjs   callHelper and stopHelper (hooks and commands) and listen (helper)
+    plugin-version.mjs      this code's plugin version, to replace a helper from an older one
 
 resources/
   claude-cli-layer.json     the Claude-CLI device layer
@@ -139,14 +140,33 @@ resources/
 3. `sessions/identify.mjs` decides whether the event is tracked, and where the session runs: a
    terminal app (from `TERM_PROGRAM`; on Linux, `linuxWindowOnly` when the desktop can raise windows) or Claude Desktop (from `CLAUDE_CODE_ENTRYPOINT` and
    `CLAUDE_CODE_HOST_SESSION_ID`).
-4. `callHelper("event")` sends it to the helper, starting the helper first if needed. A subagent's event
-   (one with an `agent_id`) goes as `"agent-event"` instead, so a helper from an older version, which
-   would apply it to the parent session, rejects it.
+4. `callHelper("event")` sends it to the helper, starting the helper first if needed. If the running
+   helper reports an older plugin version than the hook's own, or none, the hook stops it and starts a new
+   one first (see [Plugin updates](#plugin-updates)).
 5. The helper's `Sessions.receive()` updates the session, and the lights redraw. A subagent's event
    updates only its parent session's list of live subagents: while any runs the key stays blue, or amber
    when one waits on a prompt, unless the session itself is waiting or failed.
 6. If this is the session's first event and first-run setup hasn't been shown for its layer type, the
    helper's answer carries a setup URL, and the hook opens it in the browser.
+
+## Plugin updates
+
+Hooks run the updated code as soon as Claude Code loads the new plugin version, but a running helper keeps
+the code it started with, and with sessions open it doesn't stop on its own. An old helper would misread
+what newer hooks send: before subagent events existed, it would have applied a subagent's `Stop` to the
+parent session. So `ping` answers with the helper's plugin version (from `.claude-plugin/plugin.json`), and
+`callHelper()` stops a helper older than its own code and starts a new one
+(`shared/plugin-version.mjs`, `shared/helper-connection.mjs`).
+
+- **Only older helpers are replaced.** Sessions started before an update may keep running the old
+  version's hooks. They keep using the newer helper, which must accept what older hooks send. If either
+  version replaced the other's helper, the two would take turns and every event would lose the session list.
+- **Replacing a helper forgets its sessions.** Each comes back with its next event, as after a crash.
+  A Claude Desktop session that stopped meanwhile has no process to send one; it takes a key again on its
+  next prompt.
+- **A helper from before versions were reported** sends none, which counts as older.
+- **Working from the repo:** the version doesn't change with each edit, so stop the helper after a change
+  yourself, as before.
 
 ## One key press, step by step
 

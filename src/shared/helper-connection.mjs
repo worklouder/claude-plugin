@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { helperAddress, isValidPort } from "./helper-port.mjs";
 import { defaultPort, host, runtimeFile } from "./locations.mjs";
+import { isOlderVersion, readPluginVersion } from "./plugin-version.mjs";
 import { prepareDirectory, readPrivate, writePrivate } from "./private-files.mjs";
 
 const MAX_MESSAGE_SIZE = 32768;
@@ -67,20 +68,38 @@ function isValidRuntime(runtime) {
   return Number.isSafeInteger(runtime.pid) && runtime.pid > 1;
 }
 
-// True when the helper answers the ping on its port with its own token and pid.
-async function answers(helper) {
+// The helper's answer to ping, { pid, version }, or null when it doesn't answer as `helper`: on its
+// port, with its own token and pid.
+async function ping(helper) {
   const health = await request(helper.port, helper.token, "ping", null, PING_TIMEOUT).catch(() => null);
-  return health?.pid === helper.pid;
+  if (health?.pid !== helper.pid) return null;
+  return health;
 }
 
-// Returns { pid, token, port } for the helper in runtime.json if it answers on `port`, or null.
+async function answers(helper) {
+  return Boolean(await ping(helper));
+}
+
+// Returns { pid, token, port, version? } for the helper in runtime.json if it answers on `port`, or null.
 // The ping must return the pid in runtime.json, so a file left behind by a helper that died doesn't count.
+// version is the plugin version the helper runs; helpers from before it was reported send none.
 async function findRunningHelper(port) {
   const runtime = await readPrivate(runtimeFile);
   if (!isValidRuntime(runtime)) return null;
   const helper = { pid: runtime.pid, token: runtime.token, port };
-  if (!await answers(helper)) return null;
+  const health = await ping(helper);
+  if (!health) return null;
+  if (typeof health.version === "string") helper.version = health.version;
   return helper;
+}
+
+// After a plugin update, hooks run the new code at once while the helper keeps running the old code
+// until it stops, which it doesn't while any session is open. A helper older than this code is replaced,
+// so it never misreads what newer hooks send. A newer helper is kept: sessions started before the update
+// still run the old hooks, and two versions replacing each other's helper would lose every session's
+// state on each event.
+async function isOutdated(helper) {
+  return isOlderVersion(helper.version, await readPluginVersion());
 }
 
 // The running helper, wherever it listens, or null. runtime.json records the port the helper bound,
@@ -145,10 +164,19 @@ export async function callHelper(command, data, { startup = 1500, timeout = 800,
   await prepareDirectory();
   const address = await helperAddress();
   const { port } = address;
-  const deadline = Date.now() + startup;
+  let deadline = Date.now() + startup;
   let child = null;
+  let replaced = false;
   do {
     const helper = await findRunningHelper(port);
+    if (helper && !replaced && await isOutdated(helper)) {
+      // Replacing it forgets the sessions it knew; each comes back with its next event.
+      replaced = true;
+      await stopHelper(helper);
+      // Starting the new helper gets the whole startup time.
+      deadline = Date.now() + startup;
+      continue;
+    }
     // Sent once, outside the retry loop: a command may have taken effect even if its answer was lost.
     if (helper) return request(port, helper.token, command, data, timeout);
     if (!start) return null;
@@ -202,6 +230,7 @@ export async function listen(address, handleCommand, handleWebRequest) {
   await prepareDirectory();
   const { port, origin } = address;
   const token = randomBytes(32).toString("hex");
+  const version = await readPluginVersion();
 
   async function handleWeb(req, res) {
     try {
@@ -222,7 +251,7 @@ export async function listen(address, handleCommand, handleWebRequest) {
     try {
       const { command, data } = await readBody(req);
       let value;
-      if (command === "ping") value = { pid: process.pid };
+      if (command === "ping") value = { pid: process.pid, version };
       else value = await handleCommand(command, data);
       sendJson(res, 200, value);
     } catch (error) {

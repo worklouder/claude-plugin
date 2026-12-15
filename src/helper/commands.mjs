@@ -1,15 +1,14 @@
 // Answers the commands hooks and the CLI send through callHelper (shared/helper-connection.mjs).
 //   event      a hook event for Sessions; the answer carries
 //              a setup URL when first-run setup should open   from hook/hook.mjs
-//   agent-event  a subagent's hook event for Sessions         from hook/hook.mjs
 //   status     the helper's status                            from /worklouder:status
 //   device     choose which device the plugin uses            from scripts/worklouder device <id>
 //   add-layer  add the Claude-CLI layer                       from scripts/worklouder add-layer
 //   setup-url  a setup page URL                               from /worklouder:setup and onboard
-//   stop       shut the helper down                           from scripts/worklouder port
+//   stop       shut the helper down                           from scripts/worklouder port, and
+//                                                             callHelper replacing an older helper
 // ("ping" is answered by helper-connection.mjs itself.)
 import { appOf } from "../sessions/apps.mjs";
-import { chooseHelperCommand } from "../sessions/identify.mjs";
 
 // First-run setup opens on a session's first event, and offers the layer for the session's app.
 // A session that shows lights only runs in a terminal, so it gets the CLI layer.
@@ -27,8 +26,6 @@ export function createCommands({
     onActivity();
     switch (command) {
       case "event": {
-        // Each command takes only its own kind, so a subagent update never reaches the parent path.
-        if (chooseHelperCommand(data) !== "event") return { setupUrl: null };
         if (sessions.receive(data)) lights.refresh();
         const { layer, firstEvent } = setupFor(data);
         if (data?.event !== firstEvent) return { setupUrl: null };
@@ -36,10 +33,6 @@ export function createCommands({
         const { url } = setupServer.createUrl({ automatic: true, kind: layer });
         return { setupUrl: url };
       }
-      case "agent-event":
-        if (chooseHelperCommand(data) !== "agent-event") return {};
-        if (sessions.receive(data)) lights.refresh();
-        return {};
       case "status":
         return status();
       case "device":
