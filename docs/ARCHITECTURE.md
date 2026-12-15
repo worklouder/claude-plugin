@@ -225,6 +225,32 @@ built on these, so check them again after a major app update.
   keyboard way to move between a prompt's options, so the encoder keeps Up/Down and Enter.
 - **Declining a permission prompt sends no hook event,** so the key stays amber until the next event.
 
+## How subagents behave
+
+Found by logging hook events in Claude Code 2.1.332 and by watching the helper's status while subagents
+ran and were stopped. Subagent handling in `sessions/sessions.mjs` is built on these, so check them again
+after a major Claude Code update.
+
+- **Subagents run in the background by default.** The main turn ends with Stop a second or two after the
+  Agent tool starts one, while the subagent keeps working. This is why a session's key follows its
+  subagents and not only its own events.
+- **A subagent's events carry the parent's `session_id` plus its own `agent_id`.** SubagentStart arrives
+  as the subagent starts, then its PostToolUse events, all from the parent's process.
+- **SubagentStop ends a turn, not the subagent.** A subagent sends it when it hands back to the main
+  thread, even while a shell or monitor it started keeps running and may wake it again. A later event from
+  the same subagent counts as working again: only events older than the stop are refused.
+- **Stopping a subagent mid-work sends nothing.** Pressing Esc, or `x` in the agent list, sends no
+  SubagentStop. The key stays blue until `AGENT_STALE_MS` (15 minutes) after the subagent's last tool
+  finished; this was measured to the second. Stopping a subagent that has already handed back sends nothing
+  either, which is harmless.
+- **Esc at an idle main prompt doesn't touch background subagents.**
+- **An internal agent sends SubagentStop after most turns,** with an empty `agent_type` and no SubagentStart
+  before it, probably the one that suggests the next prompt. It only adds an entry to the session's
+  stopped subagents.
+- **A subagent handing back fires UserPromptSubmit on the main thread,** though nobody typed. The plugin
+  reads UserPromptSubmit as the user turning to that session, so the selected key moves to it each time a
+  background subagent reports back. Not yet handled.
+
 ## Assumptions that can break
 
 Each of these is outside the plugin's control. If one changes, this is what happens.
@@ -246,4 +272,5 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Claude Desktop keeps sessions in `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_….json` with `isArchived` | `sessions/desktop-sessions.mjs` | Archived or deleted desktop sessions keep their keys until the helper restarts. |
 | Claude Desktop writes `isArchived` within 2 s of SessionEnd | `sessions/sessions.mjs` (`ARCHIVE_DELAY`) | No harm: the next check, 5 s later, sees it. |
 | Claude Desktop's keyboard shortcuts (Cmd+Enter, Cmd+Shift+I, Cmd+Shift+D, Cmd+D) | `resources/claude-desktop-layer.json` | Those keys on the Claude-Desktop layer stop working. |
+| A subagent stopped mid-work sends no SubagentStop, and its working events come within 15 minutes of each other | `sessions/sessions.mjs` (`AGENT_STALE_MS`) | A stopped subagent keeps its session's key blue for up to 15 minutes; a subagent quiet for longer drops off the key while it still works. |
 | Input reports a release and then a click for one press | `helper/keys.mjs` | A key could act twice, or not at all. |

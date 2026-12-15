@@ -24,9 +24,13 @@ export const AGENT_EVENT_STATES = new Map([
   ["PostToolUseFailure", "working"],
   ["ElicitationResult", "working"],
   ["PermissionRequest", "waiting"],
+  // Not seen from subagents: hooks.json sends PreToolUse only for AskUserQuestion, which subagents can't
+  // call. Kept so a subagent that could ask would show waiting, like the main thread.
   ["PreToolUse", "waiting"],
   ["Elicitation", "waiting"],
   ["SubagentStop", null],
+  // Not seen from subagents either: they end their turn with SubagentStop. Kept so a subagent's Stop or
+  // StopFailure, if Claude Code ever sends one, ends the subagent instead of being ignored.
   ["Stop", null],
   ["StopFailure", null],
 ]);
