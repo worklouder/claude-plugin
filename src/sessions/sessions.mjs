@@ -75,6 +75,11 @@ function noAgents() {
 
 // Each change to a session makes a new session object with its own maps, so no two objects share one.
 
+// A prompt the user typed, not one Claude Code sent when a subagent reported back (identify.mjs).
+function isTypedPrompt(update) {
+  return update.event === "UserPromptSubmit" && update.notification !== true;
+}
+
 // Subagents run in the session's process, so they keep only while that process does.
 function agentsToKeep(update, current) {
   if (!current || !sameOwner(current.owner, update.owner)) return noAgents();
@@ -82,8 +87,9 @@ function agentsToKeep(update, current) {
   // An approved permission stays "waiting" until the tool's PostToolUse, so the agent may be running a
   // long approved tool. A new prompt demotes it to working: if it was interrupted instead, it then expires.
   // It keeps its own time. The prompt's time would refuse the agent's own SubagentStop when that reaches
-  // the helper after the prompt, and would give a stopped agent a fresh AGENT_STALE_MS.
-  if (update.event === "UserPromptSubmit") {
+  // the helper after the prompt, and would give a stopped agent a fresh AGENT_STALE_MS. Another
+  // subagent reporting back says nothing about this one's prompt, so only a typed prompt demotes.
+  if (isTypedPrompt(update)) {
     for (const [agent, { state, at }] of agents) {
       if (state === "waiting") agents.set(agent, { state: "working", at });
     }
@@ -170,7 +176,8 @@ export class Sessions {
     // Resuming a desktop session keeps the state it showed before the app stopped it.
     if (desktop && current && update.event === "SessionStart") ownState = current.ownState;
     this.items.set(update.id, { ...update, ownState, ...agentsToKeep(update, current) });
-    if (update.event === "UserPromptSubmit") this.selectedId = update.id;
+    // A subagent reporting back isn't the user turning to this session.
+    if (isTypedPrompt(update)) this.selectedId = update.id;
     return true;
   }
 

@@ -156,8 +156,9 @@ export function mayStartHelper(update) {
 }
 
 // Turns a hook's stdin JSON into the event the helper receives, or null when the event isn't tracked.
-//   { id, event, at, owner, cwd, app, desktopId?, target?, agent? }
-// agent is set for a subagent's event; the session is its parent's.
+//   { id, event, at, owner, cwd, app, desktopId?, target?, agent?, notification? }
+// agent is set for a subagent's event; the session is its parent's. notification is set on a
+// UserPromptSubmit that Claude Code sent for a subagent, not one the user typed.
 // app is a key of APPS (apps.mjs), or null for a session that shows lights only. kitty and WezTerm
 // and tmux (macOS and Linux), and Konsole and Ghostty on Linux, come with target: where the session is in them.
 // host.windows says whether the session's desktop can raise windows (Linux only).
@@ -170,7 +171,17 @@ export function hookEvent(raw, owner, env = process.env, at = Date.now(), host =
   if (event === "PreToolUse" && raw.tool_name !== "AskUserQuestion") return null;
   const update = describeSession(raw, owner, env, host, { id, event, at });
   if (update && agent !== undefined) update.agent = agent;
+  if (update && event === "UserPromptSubmit" && isNotificationPrompt(raw.prompt)) update.notification = true;
   return update;
+}
+
+// Claude Code passes a subagent's hand-back (<agent-message …>) and a finished task's notice
+// (<task-notification>) to the main thread as a prompt, though nobody typed it. Only this yes or no
+// leaves the hook, never the prompt's text.
+const NOTIFICATION_PROMPT = /^\s*<(?:agent-message|task-notification)[\s>]/;
+
+function isNotificationPrompt(prompt) {
+  return typeof prompt === "string" && NOTIFICATION_PROMPT.test(prompt);
 }
 
 function describeSession(raw, owner, env, host, { id, event, at }) {

@@ -247,9 +247,15 @@ after a major Claude Code update.
 - **An internal agent sends SubagentStop after most turns,** with an empty `agent_type` and no SubagentStart
   before it, probably the one that suggests the next prompt. It only adds an entry to the session's
   stopped subagents.
-- **A subagent handing back fires UserPromptSubmit on the main thread,** though nobody typed. The plugin
-  reads UserPromptSubmit as the user turning to that session, so the selected key moves to it each time a
-  background subagent reports back. Not yet handled.
+- **A subagent reporting back fires UserPromptSubmit on the main thread,** though nobody typed, after the
+  subagent's own SubagentStop. The prompt starts with `<agent-message from="<agent id>">` when a subagent
+  hands back and with `<task-notification>` when a fork finishes. The hook checks only that start and
+  sends `notification: true`, never the text (`sessions/identify.mjs`). Such a prompt sets the session
+  working, but doesn't select its key or demote its waiting subagents.
+- **A session reads its plugin's hooks when it starts.** A session started before SubagentStart and
+  SubagentStop were in `hooks/hooks.json` still sends its subagents' tool events when the plugin runs from
+  a working copy, but never their stops, so each subagent holds the key blue for `AGENT_STALE_MS`. Start a
+  new session after changing `hooks/hooks.json`.
 
 ## Assumptions that can break
 
@@ -272,5 +278,6 @@ Each of these is outside the plugin's control. If one changes, this is what happ
 | Claude Desktop keeps sessions in `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_….json` with `isArchived` | `sessions/desktop-sessions.mjs` | Archived or deleted desktop sessions keep their keys until the helper restarts. |
 | Claude Desktop writes `isArchived` within 2 s of SessionEnd | `sessions/sessions.mjs` (`ARCHIVE_DELAY`) | No harm: the next check, 5 s later, sees it. |
 | Claude Desktop's keyboard shortcuts (Cmd+Enter, Cmd+Shift+I, Cmd+Shift+D, Cmd+D) | `resources/claude-desktop-layer.json` | Those keys on the Claude-Desktop layer stop working. |
+| Claude Code's notification prompts start with `<agent-message` or `<task-notification` | `sessions/identify.mjs` | A subagent reporting back selects its session's key and clears its waiting subagents' amber. |
 | A subagent stopped mid-work sends no SubagentStop, and its working events come within 15 minutes of each other | `sessions/sessions.mjs` (`AGENT_STALE_MS`) | A stopped subagent keeps its session's key blue for up to 15 minutes; a subagent quiet for longer drops off the key while it still works. |
 | Input reports a release and then a click for one press | `helper/keys.mjs` | A key could act twice, or not at all. |

@@ -524,3 +524,35 @@ test("a terminal session whose process exits during a prune is removed, never ma
   assert.equal(session.stoppedAt, undefined);
   assert.equal(checks, 1);
 });
+
+test("a prompt Claude Code sends for a subagent is marked, and only its start is read", () => {
+  const prompt = (text) => hookEvent(
+    { session_id: "session-1", hook_event_name: "UserPromptSubmit", cwd: "/private/tmp/project", prompt: text },
+    owner, env, 100, mac,
+  );
+  assert.equal(prompt('<agent-message from="a1">\n  done\n</agent-message>').notification, true);
+  assert.equal(prompt("<task-notification>\n<task-id>a1</task-id>").notification, true);
+  assert.equal(prompt("  <task-notification>").notification, true);
+  for (const typed of ["fix the bug", "see <task-notification> above", "<agent-messages>", ""]) {
+    assert.deepEqual(Object.keys(prompt(typed)), ["id", "event", "at", "owner", "cwd", "app"]);
+  }
+  const notice = prompt("<task-notification>");
+  assert.equal(JSON.stringify(notice).includes("task-notification"), false);
+});
+
+test("a subagent reporting back doesn't select its session or clear another subagent's waiting", () => {
+  const sessions = new Sessions();
+  const other = { ...owner, pid: 101, tty: "ttys008" };
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 100));
+  sessions.receive(event("UserPromptSubmit", "session-2", other, 110));
+  sessions.receive(agentEvent("PermissionRequest", "a1", 120));
+  sessions.receive(agentEvent("SubagentStop", "a2", 130));
+  sessions.receive({ ...event("UserPromptSubmit", "session-1", owner, 140), notification: true });
+  assert.equal(sessions.selectedId, "session-2");
+  assert.equal(state(sessions), "waiting");
+  assert.equal(sessions.items.get("session-1").agents.get("a1").state, "waiting");
+  // A prompt the user types still selects the session and demotes the waiting subagent.
+  sessions.receive(event("UserPromptSubmit", "session-1", owner, 150));
+  assert.equal(sessions.selectedId, "session-1");
+  assert.equal(sessions.items.get("session-1").agents.get("a1").state, "working");
+});
