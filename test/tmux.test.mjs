@@ -171,8 +171,11 @@ test("on Linux the terminal around the tmux client selects the client's tab, the
 });
 
 test("a terminal that can't come forward is reported after the pane is selected", async () => {
+  // Opening a new window fails too, so the terminal's own failure is reported.
   const failing = createTmuxDriver("darwin", { focusClient: async () => {
     throw new Error("Allow the helper to control iTerm2.");
+  }, attachInTerminal: async () => {
+    throw new Error("Terminal is not allowed either.");
   } }, findTmux);
   const { execute, tmuxCalls } = recorder({ ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n",
     "-E": "tmux attach TERM_PROGRAM=iTerm.app", "command=": "tmux attach" });
@@ -241,4 +244,28 @@ test("a tmux key that can't open a window says how to attach", async () => {
   const failure = Object.assign(new Error("Command failed"), { stderr: "execution error: Not authorized (-1743)" });
   const denied = detachedWith("darwin", "TERM_PROGRAM=ghostty\n", { "/usr/bin/osascript": failure });
   await assert.rejects(denied.done, /Run `tmux attach -t work` to show it\. Allow the helper to control Ghostty/);
+});
+
+test("a client tmux still lists after its window closed is replaced by a new window", async () => {
+  const shown = { ...pane, "list-clients": "20 502 0 $2  /dev/ttys002\n", "show-environment": "TERM_PROGRAM=ghostty\n" };
+  const opened = [];
+  const attachInTerminal = async ({ argv }) => {
+    opened.push(argv);
+  };
+
+  // The client's tab is gone, so Ghostty can't select it.
+  const gone = recorder({ ...shown, "-E": "tmux attach TERM_PROGRAM=ghostty\n", "command=": "tmux attach\n" });
+  const focusClient = async () => {
+    throw new Error("Could not activate the Claude Code session in Ghostty.");
+  };
+  await createTmuxDriver("darwin", { focusClient, attachInTerminal }, findTmux)
+    .focus(session, { ownerLookup: lookup, execute: gone.execute });
+  assert.deepEqual(opened, [ATTACH]);
+
+  // The client has exited.
+  const exited = recorder(shown);
+  const onlySession = async (pid) => (pid === owner.pid ? owner : null);
+  await createTmuxDriver("darwin", { focusClient: async () => assert.fail("no client to focus"), attachInTerminal }, findTmux)
+    .focus(session, { ownerLookup: onlySession, execute: exited.execute });
+  assert.deepEqual(opened, [ATTACH, ATTACH]);
 });

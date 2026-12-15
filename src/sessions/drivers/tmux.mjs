@@ -207,18 +207,28 @@ export function createTmuxDriver(platform, { focusClient, attachInTerminal }, fi
       const { client, session: tmuxSession } = await selectTmuxPane(tmux, session.target.pane, session.owner.tty).catch((error) => {
         throw commandFailure(error);
       });
+      const attach = () => attachInNewWindow(tmux, attachInTerminal, { command, socket: session.target.socket, session: tmuxSession }, tools);
       if (!client) {
-        await attachInNewWindow(tmux, attachInTerminal, { command, socket: session.target.socket, session: tmuxSession }, tools);
+        await attach();
         return;
       }
+      // tmux lists a client for a few seconds after its terminal window closed, until the client
+      // exits. Its tab is gone by then, so a client that has exited or can't come forward is
+      // replaced by a new window.
       const owner = await ownerLookup(client.pid);
+      if (!owner) {
+        await attach();
+        return;
+      }
+      // An unreadable environment leaves only the pane selected.
       const environment = await readClientEnvironment(client.pid, platform, execute);
-      // The client may have exited, or its environment may be unreadable: the pane is still selected.
-      if (!owner || !environment) return;
+      if (!environment) return;
       try {
         await focusClient({ owner, environment, controlMode: client.controlMode }, tools);
       } catch (error) {
-        throw new Error(`Selected the session's tmux pane, but its terminal didn't come forward. ${error.message}`, { cause: error });
+        await attach().catch(() => {
+          throw new Error(`Selected the session's tmux pane, but its terminal didn't come forward. ${error.message}`, { cause: error });
+        });
       }
     },
     async open(session, { ownerLookup, execute }) {
